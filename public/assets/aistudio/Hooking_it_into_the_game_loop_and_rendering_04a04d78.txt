@@ -1,0 +1,14 @@
+// at floor start (inside startFloor):
+cf=0; camCenter(0,1);          // centred on the player, snapped, follow off
+
+// in loop(): mouse world position uses the current camera, camUpdate runs after update
+M.x=CAM.x+MS.x/Z; M.y=CAM.y+MS.y/Z;
+if(mode=='play'){update(dt);camUpdate(dt);/*...*/}
+
+// in draw():
+x.clearRect(0,0,VW,VH);
+x.scale(Z,Z);
+x.translate(-CAM.x,-CAM.y);
+// ...draw the world...
+x.restore();
+x.drawImage(VG,(PL.x-CAM.x)*Z-480,(PL.y-CAM.y)*Z-300);  // vignette follows the player

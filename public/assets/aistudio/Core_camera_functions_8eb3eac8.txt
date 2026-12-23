@@ -1,0 +1,33 @@
+const vw=()=>VW/Z, vh=()=>VH/Z,
+  camClamp=()=>{CT.x=CL(CT.x,0,W-vw());CT.y=CL(CT.y,0,H-vh())};
+
+function camCenter(follow,snap){
+  if(follow)cf=1;
+  CT.x=PL.x-vw()/2; CT.y=PL.y-vh()/2; camClamp();
+  if(snap){CAM.x=CT.x;CAM.y=CT.y}
+}
+
+function camUpdate(dt){
+  let pan=!!cdrag;
+  // edge pan
+  if(!pan&&B.ep&&inCv){
+    const s=B.ps/Z*dt,
+      dx=MS.x<24?-1:MS.x>VW-24?1:0,
+      dy=MS.y<24?-1:MS.y>VH-24?1:0;
+    if(dx||dy){CT.x+=dx*s;CT.y+=dy*s;pan=true}
+  }
+  if(pan)cf=0;                       // any manual pan turns follow off
+  if(cf){                            // follow mode: lock onto the player
+    CT.x=PL.x-vw()/2; CT.y=PL.y-vh()/2;
+  } else if(!pan&&(PL.path.length||PL.tgt)){
+    // free mode: only keep the player on screen while they are moving
+    const m=40/Z;
+    if(PL.x<CT.x+m)CT.x=PL.x-m;
+    if(PL.x>CT.x+vw()-m)CT.x=PL.x-vw()+m;
+    if(PL.y<CT.y+m)CT.y=PL.y-m;
+    if(PL.y>CT.y+vh()-m)CT.y=PL.y-vh()+m;
+  }
+  camClamp();
+  const k=Math.min(1,dt*B.sm);       // smoothing
+  CAM.x+=(CT.x-CAM.x)*k; CAM.y+=(CT.y-CAM.y)*k;
+}

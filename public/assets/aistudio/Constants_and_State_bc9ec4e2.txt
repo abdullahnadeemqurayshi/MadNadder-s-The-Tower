@@ -1,0 +1,10 @@
+const W=800,H=520,VW=480,VH=300;   // world size / viewport size
+const cv=$('#c'); cv.width=VW; cv.height=VH;
+
+// Settings (saved with key bindings in localStorage)
+const DEF={/* ...key bindings... */, ps:500, sm:10, ep:1};
+//   ps = edge/pan speed, sm = smoothing, ep = edge pan on/off
+let B={...DEF}, Z=1;                              // B = settings, Z = zoom
+const CAM={x:0,y:0}, MS={x:VW/2,y:VH/2};          // CAM = actual camera, MS = mouse in screen px
+const CT={x:0,y:0};                               // CT = camera target
+let cf=0, cdrag=null, inCv=0;                     // follow mode, middle-drag state, mouse-in-canvas

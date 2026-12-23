@@ -1,0 +1,33 @@
+// Screen px -> world coordinates, plus middle-drag panning
+const mpos=e=>{
+  const r=cv.getBoundingClientRect();
+  MS.x=(e.clientX-r.left)*VW/r.width;
+  MS.y=(e.clientY-r.top)*VH/r.height;
+  if(cdrag){
+    CT.x=cdrag.cx-(MS.x-cdrag.x)/Z;
+    CT.y=cdrag.cy-(MS.y-cdrag.y)/Z;
+    camClamp();
+  }
+  M.x=CAM.x+MS.x/Z; M.y=CAM.y+MS.y/Z;   // M = mouse in world space
+};
+
+cv.addEventListener('mousemove',mpos);
+cv.addEventListener('mousedown',e=>{
+  au(); mpos(e);
+  if(e.button==1){                       // middle button: start drag-pan
+    e.preventDefault();
+    cdrag={x:MS.x,y:MS.y,cx:CT.x,cy:CT.y}; cf=0; return;
+  }
+  if(mode=='play'&&S)clickGame(e);
+});
+addEventListener('mouseup',()=>cdrag=null);
+cv.addEventListener('mouseenter',()=>inCv=1);
+cv.addEventListener('mouseleave',()=>inCv=0);
+
+// Wheel zoom (0.6x to 2x), zooming around the screen centre
+cv.addEventListener('wheel',e=>{
+  e.preventDefault();
+  const cx=CT.x+vw()/2, cy=CT.y+vh()/2;
+  Z=CL(Z+(e.deltaY<0?.1:-.1),.6,2);
+  CT.x=cx-vw()/2; CT.y=cy-vh()/2; camClamp();
+},{passive:false});

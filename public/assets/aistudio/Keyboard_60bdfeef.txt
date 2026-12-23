@@ -1,0 +1,4 @@
+if(k==' '||k=='f1'||k.startsWith('arrow'))e.preventDefault();
+// ...inside the `if(mode=='play')` branch:
+if(k==' ')camCenter(0);        // Space: centre once
+else if(k=='f1')camCenter(1);  // F1: centre + enable follow

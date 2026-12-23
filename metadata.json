@@ -1,0 +1,6 @@
+{
+  "name": "The Tower",
+  "description": "A 10-floor 8-bit dark fantasy roguelike dungeon crawler featuring three classes, loot, skill trees, merchant shops, quests, and dynamic camera controls.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

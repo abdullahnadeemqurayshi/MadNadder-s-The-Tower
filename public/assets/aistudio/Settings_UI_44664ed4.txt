@@ -1,0 +1,6 @@
+<div class=row>Camera pan speed
+  <input type=range min=200 max=900 step=50 value=${B.ps} oninput="B.ps=+this.value;saveB()">
+  Smoothing
+  <input type=range min=3 max=20 value=${B.sm} oninput="B.sm=+this.value;saveB()">
+  <button onclick="B.ep=B.ep?0:1;saveB();showControls()">Edge pan: ${B.ep?'on':'off'}</button>
+</div>

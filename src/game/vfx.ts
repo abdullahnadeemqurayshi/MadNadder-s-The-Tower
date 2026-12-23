@@ -1,0 +1,992 @@
+// Context-accurate bespoke attack VFX & lingering ground decals (upgraded in Patch 0.04f).
+// Crisp tapered crescent blade smears, shockwaves, elemental halos, casting bursts, and layered projectiles.
+
+export type VfxKind =
+  | 'sword_slash'
+  | 'dagger_cross'
+  | 'whirlwind'
+  | 'shield_bash'
+  | 'war_cry'
+  | 'earthsplitter'
+  | 'fire_blast'
+  | 'frost_nova'
+  | 'blink_tether'
+  | 'meteor_drop'
+  | 'smoke_cloud'
+  | 'execute_x'
+  | 'mimic_bite'
+  | 'afterimage'
+  | 'enemy_slash'
+  | 'acid_splash'
+  | 'spear_thrust'
+  | 'mace_slam'
+  | 'impact_star'
+  | 'muzzle_flash';
+
+export interface AttackVfx {
+  kind: VfxKind;
+  x: number;
+  y: number;
+  x2?: number;
+  y2?: number;
+  angle: number;
+  radius: number;
+  color: string;
+  secondary?: string;
+  life: number;
+  maxLife: number;
+  spriteKey?: string;
+  facing?: number;
+}
+
+export interface GroundDecal {
+  kind: 'scorch' | 'crack' | 'frost' | 'splatter' | 'rune';
+  x: number;
+  y: number;
+  radius: number;
+  angle: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
+
+/** Draws a tapered crescent weapon smear polygon for punchy, action-RPG slashes. */
+function drawTaperedArc(
+  x: CanvasRenderingContext2D,
+  radius: number,
+  startA: number,
+  endA: number,
+  thickness: number,
+  fill: string,
+  steps = 12
+): void {
+  x.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const f = i / steps;
+    const a = startA + (endA - startA) * f;
+    // Taper to razor points at start & end, swell widest near the leading edge (f ~ 0.72)
+    const env = Math.sin(Math.pow(f, 0.72) * Math.PI);
+    const ro = radius + thickness * 0.58 * env;
+    const px = Math.cos(a) * ro;
+    const py = Math.sin(a) * ro;
+    if (i === 0) x.moveTo(px, py);
+    else x.lineTo(px, py);
+  }
+  for (let i = steps; i >= 0; i--) {
+    const f = i / steps;
+    const a = startA + (endA - startA) * f;
+    const env = Math.sin(Math.pow(f, 0.72) * Math.PI);
+    const ri = radius - thickness * 0.65 * env;
+    x.lineTo(Math.cos(a) * ri, Math.sin(a) * ri);
+  }
+  x.closePath();
+  x.fillStyle = fill;
+  x.fill();
+}
+
+export function drawDecal(x: CanvasRenderingContext2D, d: GroundDecal): void {
+  const alpha = clamp(d.life / d.maxLife, 0, 1);
+  x.save();
+  x.translate(d.x, d.y);
+  x.rotate(d.angle);
+
+  if (d.kind === 'scorch') {
+    x.globalAlpha = alpha * 0.58;
+    x.fillStyle = '#0a0706';
+    x.beginPath();
+    x.arc(0, 0, d.radius * 0.82, 0, Math.PI * 2);
+    x.fill();
+    x.fillStyle = '#3b1c0e';
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      x.fillRect(Math.cos(a) * d.radius * 0.45, Math.sin(a) * d.radius * 0.45, 3, 2);
+    }
+    x.globalAlpha = alpha * 0.34;
+    x.fillStyle = '#ff7e3a';
+    x.beginPath();
+    x.arc(0, 0, d.radius * 0.28, 0, Math.PI * 2);
+    x.fill();
+  } else if (d.kind === 'crack') {
+    x.globalAlpha = alpha * 0.75;
+    x.strokeStyle = '#070509';
+    x.lineWidth = 2.2;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.25;
+      x.beginPath();
+      x.moveTo(0, 0);
+      x.lineTo(Math.cos(a) * d.radius * 0.42, Math.sin(a) * d.radius * 0.42);
+      x.lineTo(Math.cos(a + 0.24) * d.radius * 0.88, Math.sin(a + 0.24) * d.radius * 0.88);
+      x.stroke();
+    }
+    x.strokeStyle = d.color || '#d97a32';
+    x.lineWidth = 1.1;
+    x.globalAlpha = alpha * 0.4;
+    x.beginPath();
+    x.arc(0, 0, d.radius * 0.24, 0, Math.PI * 2);
+    x.stroke();
+  } else if (d.kind === 'frost') {
+    x.globalAlpha = alpha * 0.52;
+    x.strokeStyle = '#8ce0ff';
+    x.lineWidth = 1.25;
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      x.beginPath();
+      x.moveTo(0, 0);
+      x.lineTo(Math.cos(a) * d.radius * 0.85, Math.sin(a) * d.radius * 0.85);
+      x.stroke();
+      const bx = Math.cos(a) * d.radius * 0.55;
+      const by = Math.sin(a) * d.radius * 0.55;
+      x.beginPath();
+      x.moveTo(bx, by);
+      x.lineTo(bx + Math.cos(a + 0.6) * d.radius * 0.22, by + Math.sin(a + 0.6) * d.radius * 0.22);
+      x.moveTo(bx, by);
+      x.lineTo(bx + Math.cos(a - 0.6) * d.radius * 0.22, by + Math.sin(a - 0.6) * d.radius * 0.22);
+      x.stroke();
+    }
+  } else if (d.kind === 'splatter') {
+    x.globalAlpha = alpha * 0.58;
+    x.fillStyle = d.color;
+    x.fillRect(-3.5, -2.5, 7, 5);
+    x.fillRect(3, 1, 3.5, 2.5);
+    x.fillRect(-5.5, 2, 2.5, 2);
+    x.fillRect(1, -5.5, 2.5, 3);
+    x.fillRect(-2, 4, 2, 2);
+  } else if (d.kind === 'rune') {
+    x.globalAlpha = alpha * 0.55;
+    x.strokeStyle = d.color;
+    x.lineWidth = 1.1;
+    x.beginPath();
+    x.arc(0, 0, d.radius * 0.72, 0, Math.PI * 2);
+    x.stroke();
+    x.strokeRect(-d.radius * 0.44, -d.radius * 0.44, d.radius * 0.88, d.radius * 0.88);
+  }
+
+  x.restore();
+}
+
+export function drawAttackVfx(
+  x: CanvasRenderingContext2D,
+  v: AttackVfx,
+  getSpriteFn: (k: string) => HTMLCanvasElement | undefined
+): void {
+  const t = 1 - clamp(v.life / v.maxLife, 0, 1); // 0 -> 1 over duration
+  const ease = 1 - Math.pow(1 - t, 3); // snappy start, graceful trail-off
+  const alpha = clamp(1 - t * t, 0, 1);
+
+  x.save();
+
+  switch (v.kind) {
+    case 'sword_slash':
+    case 'enemy_slash': {
+      const isPlayer = v.kind === 'sword_slash';
+      x.translate(v.x, v.y);
+      x.rotate(v.angle);
+      const sweep = isPlayer ? 2.15 : 1.55;
+      const startA = -sweep * 0.62 + ease * 0.55;
+      const endA = startA + sweep * (1.02 - ease * 0.34);
+      const thick = (1 - t * 0.62) * (isPlayer ? 12.5 : 8.5);
+      const rad = v.radius * (0.94 + ease * 0.14);
+
+      // Soft wide energy glow smear
+      x.globalAlpha = alpha * 0.4;
+      drawTaperedArc(x, rad, startA - 0.12, endA + 0.04, thick * 1.48, v.color, 14);
+
+      // Secondary trailing metallic smear ribbon
+      x.globalAlpha = alpha * 0.55;
+      drawTaperedArc(x, rad * 0.8, startA - 0.08, endA - 0.24, thick * 0.52, v.secondary ?? '#ffd9a8', 10);
+
+      // Main vivid crescent blade arc
+      x.globalAlpha = alpha * 0.96;
+      drawTaperedArc(x, rad, startA, endA, thick, v.color, 14);
+
+      // Razor-bright incandescent leading edge
+      x.globalAlpha = alpha;
+      drawTaperedArc(x, rad + thick * 0.24, startA + 0.25, endA + 0.05, Math.max(1.8, thick * 0.36), '#ffffff', 12);
+
+      // Flung steel/elemental spark flecks racing off the blade tip
+      const sparkCount = isPlayer ? 5 : 3;
+      for (let i = 0; i < sparkCount; i++) {
+        const sa = endA - i * 0.28 + t * 0.18;
+        const sr = rad + 3 + t * (10 + i * 3);
+        const sx = Math.cos(sa) * sr;
+        const sy = Math.sin(sa) * sr;
+        x.fillStyle = i % 2 === 0 ? '#fffce0' : v.color;
+        x.globalAlpha = alpha * (1 - i * 0.14);
+        x.fillRect(sx - 1.5, sy - 1.5, 3, 3);
+      }
+      break;
+    }
+
+    case 'spear_thrust': {
+      x.translate(v.x, v.y);
+      x.rotate(v.angle);
+      const reach = v.radius * (0.45 + ease * 0.72);
+      const width = (1 - t) * 7 + 1.5;
+
+      // Trailing wind shock rings along shaft
+      for (let i = 0; i < 2; i++) {
+        const rx = reach * (0.38 + i * 0.28) - t * 6;
+        const ry = (5 + i * 3 + t * 6) * (1 - t * 0.2);
+        x.globalAlpha = alpha * (0.55 - i * 0.15);
+        x.strokeStyle = i === 0 ? '#ffffff' : v.color;
+        x.lineWidth = Math.max(0.9, (1 - t) * 2);
+        x.beginPath();
+        x.ellipse(rx, 0, ry * 0.28, ry, 0, 0, Math.PI * 2);
+        x.stroke();
+      }
+
+      // Piercing tapered lance beam
+      x.globalAlpha = alpha * 0.55;
+      x.fillStyle = v.color;
+      x.beginPath();
+      x.moveTo(-6, -width * 1.1);
+      x.lineTo(reach + 10, 0);
+      x.lineTo(-6, width * 1.1);
+      x.closePath();
+      x.fill();
+
+      // White-hot piercing tip core
+      x.globalAlpha = alpha;
+      x.fillStyle = '#ffffff';
+      x.beginPath();
+      x.moveTo(reach * 0.15, -width * 0.42);
+      x.lineTo(reach + 13, 0);
+      x.lineTo(reach * 0.15, width * 0.42);
+      x.closePath();
+      x.fill();
+
+      // Forward speed lines
+      x.fillStyle = v.color;
+      for (let i = -1; i <= 1; i += 2) {
+        x.fillRect(reach * 0.25 + t * 8, i * (6 + t * 4), 11 * (1 - t), 1.4);
+      }
+      break;
+    }
+
+    case 'mace_slam': {
+      x.translate(v.x, v.y);
+      const r = v.radius * (0.28 + ease * 0.88);
+      // Expanding ground shockwave ring
+      x.globalAlpha = alpha * 0.85;
+      x.strokeStyle = v.color;
+      x.lineWidth = Math.max(1.2, (1 - t) * 6.5);
+      x.beginPath();
+      x.ellipse(0, 0, r, r * 0.65, 0, 0, Math.PI * 2);
+      x.stroke();
+
+      // Crisp inner white impact flash ring
+      if (t < 0.55) {
+        x.globalAlpha = (1 - t / 0.55) * 0.9;
+        x.fillStyle = '#fff8d4';
+        x.beginPath();
+        x.ellipse(0, 0, r * 0.55, r * 0.36, 0, 0, Math.PI * 2);
+        x.fill();
+      }
+
+      // Flying dust & stone debris bursts
+      x.globalAlpha = alpha * 0.9;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + 0.2;
+        const d = ease * v.radius * 0.95;
+        const lift = Math.sin(t * Math.PI) * 10;
+        x.fillStyle = i % 2 === 0 ? '#ffd88f' : '#9c92a8';
+        x.fillRect(Math.cos(a) * d - 2, Math.sin(a) * d * 0.65 - lift - 2, 3.5, 3.5);
+      }
+      break;
+    }
+
+    case 'impact_star': {
+      x.translate(v.x, v.y);
+      x.rotate(v.angle + t * 0.25);
+      const r = v.radius * (0.65 + ease * 0.65);
+      const inner = Math.max(1.2, r * 0.22 * (1 - t * 0.6));
+      x.globalAlpha = alpha;
+      x.fillStyle = v.color;
+      x.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const rad = i % 2 === 0 ? r : inner;
+        if (i === 0) x.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        else x.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      }
+      x.closePath();
+      x.fill();
+      // White-hot center core
+      x.fillStyle = '#ffffff';
+      x.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const rad = i % 2 === 0 ? r * 0.58 : inner * 0.55;
+        if (i === 0) x.moveTo(Math.cos(a) * rad, Math.sin(a) * rad);
+        else x.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      }
+      x.closePath();
+      x.fill();
+      break;
+    }
+
+    case 'muzzle_flash': {
+      x.translate(v.x, v.y);
+      x.rotate(v.angle);
+      const r = v.radius * (0.35 + ease * 0.9);
+      x.globalAlpha = alpha * 0.78;
+      x.strokeStyle = v.color;
+      x.lineWidth = Math.max(1, (1 - t) * 3.5);
+      x.beginPath();
+      x.ellipse(5, 0, r * 0.35, r, 0, 0, Math.PI * 2);
+      x.stroke();
+      // Directional arcane burst cone
+      x.fillStyle = '#ffffff';
+      x.globalAlpha = alpha * 0.85;
+      x.beginPath();
+      x.moveTo(3, -3.5 * (1 - t * 0.6));
+      x.lineTo(10 + r * 0.85, 0);
+      x.lineTo(3, 3.5 * (1 - t * 0.6));
+      x.closePath();
+      x.fill();
+      break;
+    }
+
+    case 'dagger_cross': {
+      x.translate(v.x, v.y);
+      x.rotate(v.angle);
+      x.globalAlpha = alpha;
+      const len = v.radius * (0.8 + ease * 0.6);
+      const thick = (1 - t * 0.6) * 5.2;
+      for (const s of [-1, 1]) {
+        x.save();
+        x.rotate(s * 0.78);
+        // Outer colored tapered blade diamond
+        x.fillStyle = v.color;
+        x.beginPath();
+        x.moveTo(-len * 0.85, 0);
+        x.lineTo(0, -thick);
+        x.lineTo(len * 1.1, 0);
+        x.lineTo(0, thick);
+        x.closePath();
+        x.fill();
+        // Razor white inner flash
+        x.fillStyle = '#ffffff';
+        x.beginPath();
+        x.moveTo(-len * 0.65, 0);
+        x.lineTo(0, -thick * 0.38);
+        x.lineTo(len * 0.95, 0);
+        x.lineTo(0, thick * 0.38);
+        x.closePath();
+        x.fill();
+        x.restore();
+      }
+      // Corner spark specks
+      for (let i = 0; i < 4; i++) {
+        const a = i * Math.PI * 0.5 + 0.78;
+        const d = len * 0.7 + t * 8;
+        x.fillStyle = '#ffffff';
+        x.fillRect(Math.cos(a) * d - 1, Math.sin(a) * d - 1, 2.2, 2.2);
+      }
+      break;
+    }
+
+    case 'whirlwind': {
+      x.translate(v.x, v.y);
+      const spin = t * Math.PI * 4.4;
+      x.globalAlpha = alpha * 0.35;
+      x.strokeStyle = v.color;
+      x.lineWidth = 1.6;
+      x.beginPath();
+      x.arc(0, 0, v.radius * (0.82 + ease * 0.2), 0, Math.PI * 2);
+      x.stroke();
+      for (let i = 0; i < 3; i++) {
+        const baseA = spin + (i * Math.PI * 2) / 3;
+        const r = v.radius * (0.6 + ease * 0.42);
+        const thick = (1 - t * 0.5) * 9.5;
+        x.globalAlpha = alpha * 0.92;
+        drawTaperedArc(x, r, baseA, baseA + 1.65, thick, i === 0 ? '#ffd8a8' : v.color, 12);
+        x.globalAlpha = alpha;
+        drawTaperedArc(x, r + thick * 0.22, baseA + 0.2, baseA + 1.55, thick * 0.34, '#ffffff', 10);
+      }
+      // Orbiting sparks
+      for (let i = 0; i < 6; i++) {
+        const a = spin * 1.15 + (i / 6) * Math.PI * 2;
+        const d = v.radius * (0.72 + t * 0.38);
+        x.fillStyle = '#fff5cc';
+        x.globalAlpha = alpha * 0.9;
+        x.fillRect(Math.cos(a) * d - 1.5, Math.sin(a) * d - 1.5, 3, 3);
+      }
+      break;
+    }
+
+    case 'shield_bash': {
+      x.translate(v.x, v.y);
+      x.rotate(v.angle);
+      const dist = ease * 22;
+      const w = 15 + ease * 16;
+      // Expanding rear shock ring
+      x.globalAlpha = alpha * 0.6;
+      x.strokeStyle = v.color;
+      x.lineWidth = (1 - t) * 3 + 1;
+      x.beginPath();
+      x.ellipse(dist * 0.65, 0, 5 + t * 4, w * 0.78, 0, 0, Math.PI * 2);
+      x.stroke();
+
+      // Solid golden chevron blast wave
+      x.globalAlpha = alpha * 0.55;
+      x.fillStyle = v.color;
+      x.beginPath();
+      x.moveTo(dist - 8, -w);
+      x.lineTo(dist + 12, 0);
+      x.lineTo(dist - 8, w);
+      x.lineTo(dist - 2, 0);
+      x.closePath();
+      x.fill();
+
+      // Razor bright chevron leading edge
+      x.globalAlpha = alpha;
+      x.strokeStyle = '#fff8cf';
+      x.lineWidth = (1 - t) * 4 + 1.2;
+      x.lineCap = 'round';
+      x.beginPath();
+      x.moveTo(dist - 6, -w * 0.88);
+      x.lineTo(dist + 12, 0);
+      x.lineTo(dist - 6, w * 0.88);
+      x.stroke();
+      // Sparks flung forward
+      for (let i = -2; i <= 2; i++) {
+        x.fillStyle = i % 2 === 0 ? '#ffffff' : v.color;
+        x.fillRect(dist + 10 + t * 8, i * (5 + t * 3.5), 2.6, 2.6);
+      }
+      break;
+    }
+
+    case 'war_cry': {
+      x.translate(v.x, v.y);
+      x.globalAlpha = alpha;
+      const r = 10 + ease * v.radius;
+      // Outer jagged shockwave ring
+      x.strokeStyle = v.color;
+      x.lineWidth = 3.5 * (1 - t) + 1;
+      x.beginPath();
+      for (let i = 0; i <= 18; i++) {
+        const a = (i / 18) * Math.PI * 2;
+        const jag = i % 2 === 0 ? 1.14 : 0.9;
+        const px = Math.cos(a) * r * jag;
+        const py = Math.sin(a) * r * jag;
+        if (i === 0) x.moveTo(px, py);
+        else x.lineTo(px, py);
+      }
+      x.closePath();
+      x.stroke();
+      // Soft inner halo ring
+      x.globalAlpha = alpha * 0.45;
+      x.strokeStyle = '#fff3cf';
+      x.lineWidth = 1.6;
+      x.beginPath();
+      x.arc(0, 0, r * 0.72, 0, Math.PI * 2);
+      x.stroke();
+      // Rising ember pillar lines
+      x.globalAlpha = alpha;
+      x.fillStyle = '#ffd18a';
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + 0.4;
+        const bx = Math.cos(a) * (10 + t * 18);
+        const by = Math.sin(a) * 6 - t * 30;
+        x.fillRect(bx, by, 2.2, 8 * (1 - t));
+      }
+      break;
+    }
+
+    case 'earthsplitter': {
+      x.translate(v.x, v.y);
+      x.globalAlpha = alpha;
+      // Expanding seismic dust ring
+      x.strokeStyle = '#c49d78';
+      x.lineWidth = Math.max(1, (1 - t) * 4);
+      x.globalAlpha = alpha * 0.48;
+      x.beginPath();
+      x.ellipse(0, 0, v.radius * ease, v.radius * ease * 0.68, 0, 0, Math.PI * 2);
+      x.stroke();
+      x.globalAlpha = alpha;
+      // Shattered jagged molten fissures radiating out
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + (i % 2) * 0.2;
+        const reach = v.radius * Math.min(1, t * 1.5);
+        x.strokeStyle = '#ff6a26';
+        x.lineWidth = (1 - t) * 5.2 + 1.2;
+        x.beginPath();
+        x.moveTo(0, 0);
+        x.lineTo(Math.cos(a + 0.1) * reach * 0.45, Math.sin(a + 0.1) * reach * 0.45);
+        x.lineTo(Math.cos(a - 0.12) * reach, Math.sin(a - 0.12) * reach);
+        x.stroke();
+        x.strokeStyle = '#fff0a8';
+        x.lineWidth = (1 - t) * 1.8;
+        x.stroke();
+      }
+      // Flying stone shards
+      x.fillStyle = '#8b8399';
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const d = ease * v.radius * 0.88;
+        const lift = Math.sin(t * Math.PI) * 16;
+        x.fillRect(Math.cos(a) * d - 2, Math.sin(a) * d - lift - 2, 4, 4);
+      }
+      break;
+    }
+
+    case 'fire_blast': {
+      x.translate(v.x, v.y);
+      const r = v.radius * (0.28 + ease * 0.9);
+      // Expanding ember shockwave ring
+      x.globalAlpha = alpha * 0.8;
+      x.strokeStyle = '#ffbd5c';
+      x.lineWidth = Math.max(1, (1 - t) * 4.5);
+      x.beginPath();
+      x.arc(0, 0, r * 1.05, 0, Math.PI * 2);
+      x.stroke();
+      // Outer fiery ember cloud puffs
+      x.globalAlpha = alpha;
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2 + t * 0.9;
+        const px = Math.cos(a) * r * 0.56;
+        const py = Math.sin(a) * r * 0.56 - t * 8;
+        x.fillStyle = i % 3 === 0 ? '#ffb347' : i % 2 === 0 ? '#ff6a26' : '#c92e1a';
+        x.beginPath();
+        x.arc(px, py, (1 - t * 0.62) * 11, 0, Math.PI * 2);
+        x.fill();
+      }
+      // Incandescent core flash
+      if (t < 0.58) {
+        x.fillStyle = '#fff3b8';
+        x.beginPath();
+        x.arc(0, 0, (1 - t / 0.58) * v.radius * 0.54, 0, Math.PI * 2);
+        x.fill();
+      }
+      break;
+    }
+
+    case 'frost_nova': {
+      x.translate(v.x, v.y);
+      const r = v.radius * (0.2 + Math.pow(t, 0.52) * 0.88);
+      x.globalAlpha = alpha * 0.7;
+      x.strokeStyle = '#a8f0ff';
+      x.lineWidth = Math.max(1, (1 - t) * 3.5);
+      x.beginPath();
+      x.arc(0, 0, r * 0.95, 0, Math.PI * 2);
+      x.stroke();
+      x.globalAlpha = alpha;
+      // 8 faceted crystalline ice spikes radiating outward
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        x.save();
+        x.rotate(a);
+        x.fillStyle = '#4cb8f0';
+        x.beginPath();
+        x.moveTo(r * 0.28, -4.5);
+        x.lineTo(r + 10, 0);
+        x.lineTo(r * 0.28, 4.5);
+        x.closePath();
+        x.fill();
+        x.fillStyle = '#e8fbff';
+        x.beginPath();
+        x.moveTo(r * 0.45, -1.5);
+        x.lineTo(r + 9, 0);
+        x.lineTo(r * 0.45, 1.5);
+        x.closePath();
+        x.fill();
+        x.restore();
+      }
+      // Inner hexagonal frost rune
+      x.strokeStyle = '#d6f7ff';
+      x.lineWidth = 1.6;
+      x.beginPath();
+      for (let i = 0; i <= 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + t * 0.65;
+        const px = Math.cos(a) * r * 0.56;
+        const py = Math.sin(a) * r * 0.56;
+        if (i === 0) x.moveTo(px, py);
+        else x.lineTo(px, py);
+      }
+      x.stroke();
+      // Glittering ice motes
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + 0.39;
+        const d = r * 0.78 + t * 8;
+        x.fillStyle = '#ffffff';
+        x.fillRect(Math.cos(a) * d - 1.2, Math.sin(a) * d - 1.2, 2.4, 2.4);
+      }
+      break;
+    }
+
+    case 'blink_tether': {
+      const x2 = v.x2 ?? v.x;
+      const y2 = v.y2 ?? v.y;
+      // Origin & destination arcane burst rings
+      x.globalAlpha = alpha * 0.7;
+      x.strokeStyle = v.color;
+      x.lineWidth = 2 * (1 - t) + 0.8;
+      x.beginPath();
+      x.arc(v.x, v.y, 6 + ease * 14, 0, Math.PI * 2);
+      x.stroke();
+      x.beginPath();
+      x.arc(x2, y2, 4 + ease * 16, 0, Math.PI * 2);
+      x.stroke();
+      // Double-strand crackling lightning streak
+      for (let s = 0; s < 2; s++) {
+        x.globalAlpha = s === 0 ? alpha : alpha * 0.8;
+        x.strokeStyle = s === 0 ? v.color : '#f7ecff';
+        x.lineWidth = s === 0 ? 4.8 * (1 - t) + 1 : 1.5;
+        x.beginPath();
+        x.moveTo(v.x, v.y);
+        const segs = 7;
+        for (let i = 1; i < segs; i++) {
+          const f = i / segs;
+          const amp = s === 0 ? 7 : 4;
+          const jx = Math.sin(i * 17 + t * 32 + s * 4) * amp;
+          const jy = Math.cos(i * 23 + t * 32 + s * 4) * amp;
+          x.lineTo(v.x + (x2 - v.x) * f + jx, v.y + (y2 - v.y) * f + jy);
+        }
+        x.lineTo(x2, y2);
+        x.stroke();
+      }
+      break;
+    }
+
+    case 'meteor_drop': {
+      if (t < 0.62) {
+        const p = t / 0.62;
+        const mx = v.x - (1 - p) * 95;
+        const my = v.y - (1 - p) * 140;
+        x.fillStyle = `rgba(255,95,45,${0.14 + p * 0.28})`;
+        x.beginPath();
+        x.arc(v.x, v.y, v.radius * (0.35 + p * 0.65), 0, Math.PI * 2);
+        x.fill();
+        x.strokeStyle = '#ffb861';
+        x.lineWidth = 1.7;
+        x.stroke();
+        const grad = x.createLinearGradient(mx, my, mx - 38, my - 56);
+        grad.addColorStop(0, '#fff7bd');
+        grad.addColorStop(0.45, '#ff7e3a');
+        grad.addColorStop(1, 'rgba(255,60,20,0)');
+        x.strokeStyle = grad;
+        x.lineWidth = 14;
+        x.lineCap = 'round';
+        x.beginPath();
+        x.moveTo(mx, my);
+        x.lineTo(mx - 38, my - 56);
+        x.stroke();
+        x.fillStyle = '#ff6a26';
+        x.beginPath();
+        x.arc(mx, my, 9.5, 0, Math.PI * 2);
+        x.fill();
+        x.fillStyle = '#fff9d1';
+        x.beginPath();
+        x.arc(mx + 2, my + 2, 4.5, 0, Math.PI * 2);
+        x.fill();
+      } else {
+        const et = (t - 0.62) / 0.38;
+        x.globalAlpha = 1 - et;
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const dist = et * v.radius;
+          x.fillStyle = i % 2 === 0 ? '#ff7e3a' : '#ffcf5c';
+          x.beginPath();
+          x.arc(v.x + Math.cos(a) * dist * 0.72, v.y + Math.sin(a) * dist * 0.72, (1 - et) * 13, 0, Math.PI * 2);
+          x.fill();
+        }
+        x.strokeStyle = '#fff2a6';
+        x.lineWidth = (1 - et) * 6;
+        x.beginPath();
+        x.arc(v.x, v.y, v.radius * et, 0, Math.PI * 2);
+        x.stroke();
+      }
+      break;
+    }
+
+    case 'smoke_cloud': {
+      x.translate(v.x, v.y);
+      x.globalAlpha = alpha * 0.85;
+      for (let i = 0; i < 9; i++) {
+        const a = (i / 9) * Math.PI * 2 + t * 0.5;
+        const dist = ease * v.radius * 0.62;
+        const px = Math.cos(a) * dist;
+        const py = Math.sin(a) * dist - t * 11;
+        x.fillStyle = i % 3 === 0 ? '#363a47' : i % 2 === 0 ? '#52576b' : '#858ca3';
+        x.beginPath();
+        x.arc(px, py, 10 * (1 - t * 0.35), 0, Math.PI * 2);
+        x.fill();
+      }
+      break;
+    }
+
+    case 'execute_x': {
+      x.translate(v.x, v.y);
+      const len = v.radius * (0.9 + ease * 0.5);
+      // Expanding crimson shock ring
+      x.globalAlpha = alpha * 0.65;
+      x.strokeStyle = '#ff6b81';
+      x.lineWidth = Math.max(1, (1 - t) * 3.5);
+      x.beginPath();
+      x.arc(0, 0, len * 0.82, 0, Math.PI * 2);
+      x.stroke();
+
+      // Double-beveled crimson guillotine cross
+      x.globalAlpha = alpha;
+      const thick = (1 - t * 0.55) * 7.5;
+      for (const s of [-1, 1]) {
+        x.save();
+        x.rotate(s * 0.72);
+        x.fillStyle = '#d92647';
+        x.beginPath();
+        x.moveTo(-len * 1.15, 0);
+        x.lineTo(0, -thick);
+        x.lineTo(len * 1.15, 0);
+        x.lineTo(0, thick);
+        x.closePath();
+        x.fill();
+        x.fillStyle = '#fff0f3';
+        x.beginPath();
+        x.moveTo(-len * 0.95, 0);
+        x.lineTo(0, -thick * 0.36);
+        x.lineTo(len * 0.95, 0);
+        x.lineTo(0, thick * 0.36);
+        x.closePath();
+        x.fill();
+        x.restore();
+      }
+      break;
+    }
+
+    case 'mimic_bite': {
+      x.translate(v.x, v.y);
+      x.rotate(v.angle);
+      const jawOpen = Math.sin((1 - t) * Math.PI) * 11;
+      // Crimson snap-ring
+      x.globalAlpha = alpha * 0.7;
+      x.strokeStyle = '#ff3b5c';
+      x.lineWidth = (1 - t) * 4 + 1;
+      x.beginPath();
+      x.arc(5, 0, 15 + t * 5, -1.25, 1.25);
+      x.stroke();
+      // Upper and lower glossy fangs snapping shut
+      x.globalAlpha = alpha;
+      for (const side of [-1, 1]) {
+        for (let i = -2; i <= 2; i++) {
+          const yy = i * 4.2;
+          x.fillStyle = '#fff6e3';
+          x.beginPath();
+          x.moveTo(4 + side * jawOpen, yy - 2.1);
+          x.lineTo(13 + side * jawOpen * 0.2, yy);
+          x.lineTo(4 + side * jawOpen, yy + 2.1);
+          x.closePath();
+          x.fill();
+        }
+      }
+      break;
+    }
+
+    case 'acid_splash': {
+      x.translate(v.x, v.y);
+      // Expanding sizzling ring
+      x.globalAlpha = alpha * 0.65;
+      x.strokeStyle = '#6bff96';
+      x.lineWidth = Math.max(1, (1 - t) * 3);
+      x.beginPath();
+      x.ellipse(0, 0, v.radius * ease, v.radius * ease * 0.65, 0, 0, Math.PI * 2);
+      x.stroke();
+      x.globalAlpha = alpha;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const d = ease * v.radius * 1.05;
+        x.fillStyle = i % 2 === 0 ? '#4ec974' : '#c0ffce';
+        x.beginPath();
+        x.arc(Math.cos(a) * d, Math.sin(a) * d * 0.68 - Math.sin(t * Math.PI) * 5, (1 - t * 0.4) * 3.2, 0, Math.PI * 2);
+        x.fill();
+      }
+      break;
+    }
+
+    case 'afterimage': {
+      if (v.spriteKey) {
+        const sp = getSpriteFn(v.spriteKey);
+        if (sp) {
+          x.globalAlpha = alpha * 0.42;
+          x.translate(v.x, v.y);
+          x.scale(v.facing ?? 1, 1);
+          x.drawImage(sp, -8, -11);
+        }
+      }
+      break;
+    }
+  }
+
+  x.restore();
+}
+
+export function drawProjectile(x: CanvasRenderingContext2D, p: {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  radius: number;
+  color: string;
+  kind?: string;
+}): void {
+  const ang = Math.atan2(p.vy, p.vx);
+  x.save();
+  x.translate(p.x, p.y);
+  x.rotate(ang);
+
+  if (p.kind === 'fireball') {
+    // Soft outer heat glow
+    const halo = x.createRadialGradient(0, 0, 1, 0, 0, 11);
+    halo.addColorStop(0, 'rgba(255,210,120,0.55)');
+    halo.addColorStop(1, 'rgba(255,90,20,0)');
+    x.fillStyle = halo;
+    x.beginPath();
+    x.arc(0, 0, 11, 0, Math.PI * 2);
+    x.fill();
+    // Blazing tapered flame comet tail
+    const g = x.createLinearGradient(6, 0, -18, 0);
+    g.addColorStop(0, '#fff7bd');
+    g.addColorStop(0.32, '#ff7e3a');
+    g.addColorStop(1, 'rgba(255,55,15,0)');
+    x.fillStyle = g;
+    x.beginPath();
+    x.moveTo(6, 0);
+    x.lineTo(-16, -5.8);
+    x.lineTo(-12, 0);
+    x.lineTo(-16, 5.8);
+    x.closePath();
+    x.fill();
+    x.fillStyle = '#ff8c3a';
+    x.beginPath();
+    x.arc(0, 0, 5.2, 0, Math.PI * 2);
+    x.fill();
+    x.fillStyle = '#fffce0';
+    x.beginPath();
+    x.arc(1.5, 0, 2.7, 0, Math.PI * 2);
+    x.fill();
+  } else if (p.kind === 'frost') {
+    // Faceted ice lance with cold mist trail
+    const g = x.createLinearGradient(6, 0, -16, 0);
+    g.addColorStop(0, 'rgba(210,248,255,0.85)');
+    g.addColorStop(1, 'rgba(80,190,255,0)');
+    x.fillStyle = g;
+    x.beginPath();
+    x.moveTo(5, 0);
+    x.lineTo(-15, -4);
+    x.lineTo(-15, 4);
+    x.closePath();
+    x.fill();
+    x.fillStyle = '#52c4ff';
+    x.beginPath();
+    x.moveTo(8, 0);
+    x.lineTo(-3, -3.5);
+    x.lineTo(-6, 0);
+    x.lineTo(-3, 3.5);
+    x.closePath();
+    x.fill();
+    x.fillStyle = '#f0fcff';
+    x.beginPath();
+    x.moveTo(7, 0);
+    x.lineTo(-2, -1.4);
+    x.lineTo(-2, 1.4);
+    x.closePath();
+    x.fill();
+  } else if (p.kind === 'dagger') {
+    // Spinning venom dagger with motion gleam
+    x.fillStyle = 'rgba(130,255,170,0.32)';
+    x.fillRect(-10, -2.5, 12, 5);
+    x.fillStyle = '#18241b';
+    x.fillRect(-6, -2, 12, 4);
+    x.fillStyle = '#5ec97e';
+    x.fillRect(-3, -1, 8, 2);
+    x.fillStyle = '#e8fff0';
+    x.fillRect(1, -1, 5, 1.5);
+    x.fillStyle = '#d99a3e';
+    x.fillRect(-4, -3.2, 2, 6.4);
+  } else if (p.kind === 'arrow') {
+    // High-speed feathered arrow with crisp wind streak
+    x.fillStyle = 'rgba(240,248,255,0.35)';
+    x.fillRect(-14, -1, 10, 2);
+    x.fillStyle = '#8a5d36';
+    x.fillRect(-7, -1, 13, 2);
+    x.fillStyle = '#e2e8f0';
+    x.beginPath();
+    x.moveTo(9, 0);
+    x.lineTo(3, -3.2);
+    x.lineTo(3, 3.2);
+    x.closePath();
+    x.fill();
+    x.fillStyle = '#b4e882';
+    x.fillRect(-8, -3, 3.2, 2);
+    x.fillRect(-8, 1, 3.2, 2);
+  } else if (p.kind === 'void') {
+    // Pulsing abyssal void shard with dark-violet aura halo
+    const halo = x.createRadialGradient(0, 0, 1, 0, 0, 10);
+    halo.addColorStop(0, `${p.color}88`);
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = halo;
+    x.beginPath();
+    x.arc(0, 0, 10, 0, Math.PI * 2);
+    x.fill();
+    const tail = x.createLinearGradient(6, 0, -15, 0);
+    tail.addColorStop(0, p.color);
+    tail.addColorStop(1, 'rgba(110,40,160,0)');
+    x.fillStyle = tail;
+    x.beginPath();
+    x.moveTo(4, -2.5);
+    x.lineTo(-15, 0);
+    x.lineTo(4, 2.5);
+    x.closePath();
+    x.fill();
+    x.fillStyle = p.color;
+    x.beginPath();
+    x.moveTo(8, 0);
+    x.lineTo(-4, -4.4);
+    x.lineTo(-1.5, 0);
+    x.lineTo(-4, 4.4);
+    x.closePath();
+    x.fill();
+    x.fillStyle = '#ffffff';
+    x.beginPath();
+    x.arc(1.5, 0, 2, 0, Math.PI * 2);
+    x.fill();
+  } else {
+    // Luminous mage arcane lance with aura halo & tapered energy trail
+    const halo = x.createRadialGradient(0, 0, 1, 0, 0, 9.5);
+    halo.addColorStop(0, `${p.color}70`);
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = halo;
+    x.beginPath();
+    x.arc(0, 0, 9.5, 0, Math.PI * 2);
+    x.fill();
+    const tail = x.createLinearGradient(5, 0, -16, 0);
+    tail.addColorStop(0, p.color);
+    tail.addColorStop(1, 'rgba(80,150,255,0)');
+    x.fillStyle = tail;
+    x.beginPath();
+    x.moveTo(4, -2.8);
+    x.lineTo(-16, 0);
+    x.lineTo(4, 2.8);
+    x.closePath();
+    x.fill();
+    x.fillStyle = p.color;
+    x.beginPath();
+    x.moveTo(7.5, 0);
+    x.lineTo(-3, -3.8);
+    x.lineTo(-1, 0);
+    x.lineTo(-3, 3.8);
+    x.closePath();
+    x.fill();
+    x.fillStyle = '#ffffff';
+    x.beginPath();
+    x.moveTo(5, 0);
+    x.lineTo(-1, -1.6);
+    x.lineTo(-1, 1.6);
+    x.closePath();
+    x.fill();
+  }
+
+  x.restore();
+}
