@@ -4,6 +4,7 @@ import { CLASSES, DIFFICULTY_MODS } from '../game/constants';
 import type { ClassId, DifficultyId } from '../game/types';
 import { PixelPortrait } from './PixelPortrait';
 import { PixelSprite } from './PixelSprite';
+import titleBackdropImg from '../assets/images/title_tower_16bit_1797952758267.jpg';
 
 interface MainMenuProps {
   hasSave: boolean;
@@ -22,7 +23,7 @@ const CLASS_ORDER: ClassId[] = ['warrior', 'mage', 'rogue'];
 const DIFF_ORDER: DifficultyId[] = ['apprentice', 'warden', 'torment'];
 const WALK_FRAMES = [0, 1, 0, 2];
 
-const TITLE_BACKDROP_SRC = '/src/assets/images/title_tower_16bit_1797952758267.jpg';
+const TITLE_BACKDROP_SRC = titleBackdropImg;
 
 const EMBERS = [
   { left: '14%', bottom: '18%', delay: '0s', dur: '5.4s', color: '#ffd27a' },
