@@ -1,10 +1,19 @@
 import { useState } from 'react';
 import { Lock, X } from 'lucide-react';
-import { DIFFICULTY_MODS } from '../game/constants';
-import type { ColorBlindMode, DifficultyId, GraphicsQuality, KeyBindings, Settings } from '../game/types';
+import {
+  DIFFICULTY_MODS,
+  MAX_RESOLUTION_HEIGHT,
+  MAX_RESOLUTION_WIDTH,
+  MIN_RESOLUTION_HEIGHT,
+  MIN_RESOLUTION_WIDTH,
+  parseResolution,
+  RESOLUTION_PRESETS,
+} from '../game/constants';
+import type { ColorBlindMode, DifficultyId, GraphicsQuality, KeyBindings, ResolutionMode, Settings } from '../game/types';
 
 interface SettingsModalProps {
   settings: Settings;
+  activeResolution?: { width: number; height: number };
   isMidRun?: boolean;
   onSave: (next: Settings) => void;
   onClose: () => void;
@@ -16,6 +25,7 @@ type Tab = 'audio' | 'graphics' | 'camera' | 'gameplay';
 
 export function SettingsModal({
   settings,
+  activeResolution,
   isMidRun = false,
   onSave,
   onClose,
@@ -24,10 +34,34 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [tab, setTab] = useState<Tab>('audio');
   const [rebinding, setRebinding] = useState<keyof KeyBindings | null>(null);
+  const initialCustom = parseResolution(settings.resolution);
+  const [customW, setCustomW] = useState<string>(
+    String(Math.max(MIN_RESOLUTION_WIDTH, initialCustom?.width ?? activeResolution?.width ?? 1920))
+  );
+  const [customH, setCustomH] = useState<string>(
+    String(Math.max(MIN_RESOLUTION_HEIGHT, initialCustom?.height ?? activeResolution?.height ?? 1080))
+  );
 
   const patch = (partial: Partial<Settings>) => onSave({ ...settings, ...partial });
   const patchB = (partial: Partial<KeyBindings>) =>
     onSave({ ...settings, bindings: { ...settings.bindings, ...partial } });
+
+  const selectPresetResolution = (id: ResolutionMode) => {
+    const parsed = parseResolution(id);
+    if (parsed) {
+      setCustomW(String(parsed.width));
+      setCustomH(String(parsed.height));
+    }
+    patch({ resolution: id });
+  };
+
+  const applyCustomResolution = () => {
+    const w = Math.max(MIN_RESOLUTION_WIDTH, Math.min(MAX_RESOLUTION_WIDTH, Math.round(Number(customW) || MIN_RESOLUTION_WIDTH)));
+    const h = Math.max(MIN_RESOLUTION_HEIGHT, Math.min(MAX_RESOLUTION_HEIGHT, Math.round(Number(customH) || MIN_RESOLUTION_HEIGHT)));
+    setCustomW(String(w));
+    setCustomH(String(h));
+    patch({ resolution: `${w}x${h}` });
+  };
 
   const captureKey = (field: keyof KeyBindings) => {
     setRebinding(field);
@@ -46,7 +80,7 @@ export function SettingsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
-      <div className="w-full max-w-2xl max-h-[90vh] bg-[#13111a] border border-[#342e45] flex flex-col overflow-hidden">
+      <div data-gp-window="1" className="w-full max-w-2xl max-h-[90vh] bg-[#13111a] border border-[#342e45] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#262233]">
           <h2 className="font-display text-xl font-bold text-[#f6f1e6]">Settings</h2>
           <button data-gp-ignore="1" onClick={onClose} className="p-2 text-[#9b95aa] hover:text-[#f2eff7] cursor-pointer" aria-label="Close settings">
@@ -159,6 +193,74 @@ export function SettingsModal({
 
           {tab === 'graphics' && (
             <div className="space-y-4">
+              {/* Display Resolution Selector (1080x1024 and above + Auto Native) */}
+              <div className="space-y-2 pb-3 border-b border-[#221e2c]">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[#e7e4ec]">Display Resolution</span>
+                  <span className="font-mono-tab text-[11px] text-[#f2b84b]">
+                    {activeResolution ? `${activeResolution.width} × ${activeResolution.height}` : settings.resolution}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 bg-[#181521] p-1.5 border border-[#2a2538]">
+                  {RESOLUTION_PRESETS.map((res) => {
+                    const active = settings.resolution === res.id;
+                    return (
+                      <button
+                        key={res.id}
+                        onClick={() => selectPresetResolution(res.id)}
+                        className={`px-2.5 py-1.5 text-left cursor-pointer transition-colors border ${
+                          active
+                            ? 'bg-[#d99a3e] border-[#f2c166] text-[#110d08] font-semibold'
+                            : 'bg-[#12101a] border-[#262134] text-[#c7c2d4] hover:border-[#4b4263] hover:text-[#f6f1e6]'
+                        }`}
+                      >
+                        <div className="font-mono-tab text-[11px] leading-tight">{res.label}</div>
+                        <div className={`text-[10px] leading-tight mt-0.5 ${active ? 'text-[#2b1d0a]' : 'text-[#847d96]'}`}>
+                          {res.tag}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Custom Resolution >= 1080x1024 */}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="text-[11px] text-[#a7a0b8]">Custom (≥ 1080×1024):</span>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={MIN_RESOLUTION_WIDTH}
+                      max={MAX_RESOLUTION_WIDTH}
+                      step={1}
+                      value={customW}
+                      onChange={(e) => setCustomW(e.target.value)}
+                      aria-label="Custom resolution width"
+                      className="w-20 px-2 py-1 bg-[#181521] border border-[#2a2538] text-[#f2eff7] font-mono-tab text-[11px] focus:outline-none focus:border-[#d99a3e]"
+                    />
+                    <span className="text-[#8a8399]">×</span>
+                    <input
+                      type="number"
+                      min={MIN_RESOLUTION_HEIGHT}
+                      max={MAX_RESOLUTION_HEIGHT}
+                      step={1}
+                      value={customH}
+                      onChange={(e) => setCustomH(e.target.value)}
+                      aria-label="Custom resolution height"
+                      className="w-20 px-2 py-1 bg-[#181521] border border-[#2a2538] text-[#f2eff7] font-mono-tab text-[11px] focus:outline-none focus:border-[#d99a3e]"
+                    />
+                    <button
+                      onClick={applyCustomResolution}
+                      className="px-3 py-1 bg-[#2a2114] border border-[#d99a3e] text-[#f2c166] hover:bg-[#3a2d1b] text-[11px] font-medium cursor-pointer"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
+                <p className="text-[11px] text-[#8a8399]">
+                  Supports 1080×1024 through 4K UHD and custom ultrawide resolutions with crisp square pixels.
+                </p>
+              </div>
+
               {/* Quality Preset Selector */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">

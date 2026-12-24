@@ -17,8 +17,8 @@ import {
   MIMIC_TEMPLATE,
   MINIBOSS_FLOOR,
   MINIBOSS_TEMPLATE,
+  parseResolution,
   RARITY_META,
-  RENDER_SCALE,
   SHOP_FLOORS,
   SKILL_TREES,
   SPRITE_HD_SCALE,
@@ -119,6 +119,11 @@ export class TowerEngine {
   private mode: GameMode = 'menu';
   private settings: Settings;
   private classId: ClassId = 'warrior';
+  private canvasW = VIEW_W * 2;
+  private canvasH = VIEW_H * 2;
+  private viewW = VIEW_W;
+  private viewH = VIEW_H;
+  private renderScale = 2;
 
   // Camera state — seamless smooth follow + proportional soft edge pan
   private Z = 1.0; // zoom (0.6x to 2x)
@@ -265,6 +270,7 @@ export class TowerEngine {
   private boundGpConnect: (e: Event) => void;
   private boundGpDisconnect: () => void;
   private boundAudioUnlock: () => void;
+  private boundResize: () => void;
 
   public onOpenShop?: () => void;
   public onGamepadAction?: (
@@ -297,16 +303,15 @@ export class TowerEngine {
   constructor(canvas: HTMLCanvasElement, onSnapshot: (snap: HudSnapshot) => void) {
     initSprites();
     this.canvas = canvas;
-    this.canvas.width = VIEW_W * RENDER_SCALE;
-    this.canvas.height = VIEW_H * RENDER_SCALE;
     this.ctx = canvas.getContext('2d')!;
-    this.ctx.imageSmoothingEnabled = false;
     this.onSnapshot = onSnapshot;
 
     this.settings = this.loadSettings();
     this.audio.updateSettings(this.settings);
     this.audio.onSubtitle = (text, color) => this.showSubtitle(text, color);
     this.vignetteCanvas = this.createVignette();
+    this.applyResolution(false);
+    this.MS = { x: this.viewW / 2, y: this.viewH / 2 };
     this.scratchCanvas = document.createElement('canvas');
     this.scratchCanvas.width = 96;
     this.scratchCanvas.height = 96;
@@ -316,8 +321,8 @@ export class TowerEngine {
     // Seed animated title backdrop embers & ambient dungeon dust
     for (let i = 0; i < 46; i++) {
       this.menuEmbers.push({
-        x: Math.random() * VIEW_W,
-        y: Math.random() * VIEW_H,
+        x: Math.random() * this.viewW,
+        y: Math.random() * this.viewH,
         vy: -8 - Math.random() * 18,
         vx: (Math.random() - 0.5) * 10,
         s: Math.random() < 0.65 ? 1 : 2,
@@ -326,8 +331,8 @@ export class TowerEngine {
     }
     for (let i = 0; i < 30; i++) {
       this.dustMotes.push({
-        x: Math.random() * VIEW_W,
-        y: Math.random() * VIEW_H,
+        x: Math.random() * this.viewW,
+        y: Math.random() * this.viewH,
         vx: (Math.random() - 0.5) * 7,
         vy: -3 - Math.random() * 5,
         a: 0.14 + Math.random() * 0.25,
@@ -373,6 +378,11 @@ export class TowerEngine {
     this.boundAudioUnlock = () => {
       this.audio.unlock();
     };
+    this.boundResize = () => {
+      if (this.settings.resolution === 'auto') {
+        this.applyResolution(true);
+      }
+    };
 
     window.addEventListener('contextmenu', this.boundContextMenu, { capture: true });
     document.addEventListener('contextmenu', this.boundContextMenu, { capture: true });
@@ -389,6 +399,7 @@ export class TowerEngine {
     window.addEventListener('keydown', this.boundAudioUnlock, { capture: true, passive: true });
     window.addEventListener('touchstart', this.boundAudioUnlock, { capture: true, passive: true });
     window.addEventListener('click', this.boundAudioUnlock, { capture: true, passive: true });
+    window.addEventListener('resize', this.boundResize);
 
     try {
       const gps = navigator.getGamepads?.() ?? [];
@@ -426,21 +437,75 @@ export class TowerEngine {
     window.removeEventListener('keydown', this.boundAudioUnlock, { capture: true });
     window.removeEventListener('touchstart', this.boundAudioUnlock, { capture: true });
     window.removeEventListener('click', this.boundAudioUnlock, { capture: true });
+    window.removeEventListener('resize', this.boundResize);
     this.audio.dispose();
   }
 
+  private resolveTargetResolution(): { width: number; height: number } {
+    const parsed = parseResolution(this.settings?.resolution);
+    if (parsed) return parsed;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(Math.max(480, window.innerWidth) * dpr);
+    const h = Math.round(Math.max(300, window.innerHeight) * dpr);
+    return { width: w, height: h };
+  }
+
+  private applyResolution(emitNow = true): void {
+    const { width, height } = this.resolveTargetResolution();
+    const changed = width !== this.canvasW || height !== this.canvasH;
+    this.canvasW = width;
+    this.canvasH = height;
+    this.viewH = VIEW_H;
+    this.viewW = VIEW_H * (width / height);
+    this.renderScale = height / VIEW_H;
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
+    this.ctx.imageSmoothingEnabled = false;
+    if (!this.vignetteCanvas || changed) {
+      this.vignetteCanvas = this.createVignette();
+    }
+    if (changed) {
+      for (const e of this.menuEmbers) {
+        e.x = Math.random() * this.viewW;
+        e.y = Math.random() * this.viewH;
+      }
+      for (const d of this.dustMotes) {
+        d.x = Math.random() * this.viewW;
+        d.y = Math.random() * this.viewH;
+      }
+    }
+    if (this.dungeon) {
+      if (this.cf) {
+        this.CT.x = this.pl.x - this.vw() / 2;
+        this.CT.y = this.pl.y - this.vh() / 2;
+        this.camClamp();
+        this.CAM.x = this.CT.x;
+        this.CAM.y = this.CT.y;
+      } else {
+        this.camClamp();
+      }
+    }
+    if (emitNow) this.emit();
+  }
+
   private createVignette(): HTMLCanvasElement {
+    const vw2 = Math.ceil(this.viewW) * 2;
+    const vh2 = Math.ceil(this.viewH) * 2;
     const cv = document.createElement('canvas');
-    cv.width = 960;
-    cv.height = 600;
+    cv.width = vw2;
+    cv.height = vh2;
     const ctx = cv.getContext('2d')!;
-    const g = ctx.createRadialGradient(480, 300, 48, 480, 300, 330);
+    const cx = vw2 / 2;
+    const cy = vh2 / 2;
+    const inner = Math.min(this.viewW, this.viewH) * 0.16;
+    const outer = Math.hypot(this.viewW, this.viewH) * 0.58;
+    const g = ctx.createRadialGradient(cx, cy, inner, cx, cy, outer);
     g.addColorStop(0, 'rgba(0,0,0,0)');
     g.addColorStop(0.5, 'rgba(6,5,10,0.18)');
     g.addColorStop(0.82, 'rgba(6,5,10,0.68)');
     g.addColorStop(1, 'rgba(4,3,7,0.94)');
     ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 960, 600);
+    ctx.fillRect(0, 0, vw2, vh2);
     return cv;
   }
 
@@ -467,6 +532,7 @@ export class TowerEngine {
     const difficulty = this.mode !== 'menu' ? this.settings.difficulty : next.difficulty;
     this.settings = { ...next, difficulty, bindings: { ...next.bindings } };
     this.audio.updateSettings(this.settings);
+    this.applyResolution(false);
     try {
       localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(this.settings));
     } catch {
@@ -540,8 +606,8 @@ export class TowerEngine {
   }
 
   // --- CAMERA SYSTEM (Patch 0.01: seamless follow + smooth quadratic edge pan + look-ahead) ---
-  private vw = () => VIEW_W / this.Z;
-  private vh = () => VIEW_H / this.Z;
+  private vw = () => this.viewW / this.Z;
+  private vh = () => this.viewH / this.Z;
 
   private camClamp(): void {
     const maxX = Math.max(0, WORLD_W - this.vw());
@@ -586,21 +652,21 @@ export class TowerEngine {
       this.cf = 0; // manual middle-drag releases lock
     } else if (this.cf) {
       // Seamless follow mode with gentle cursor look-ahead so you naturally peek down corridors!
-      const lookX = this.inCv ? ((this.MS.x - VIEW_W / 2) / (VIEW_W / 2)) * (52 / this.Z) : 0;
-      const lookY = this.inCv ? ((this.MS.y - VIEW_H / 2) / (VIEW_H / 2)) * (36 / this.Z) : 0;
+      const lookX = this.inCv ? ((this.MS.x - this.viewW / 2) / (this.viewW / 2)) * (52 / this.Z) : 0;
+      const lookY = this.inCv ? ((this.MS.y - this.viewH / 2) / (this.viewH / 2)) * (36 / this.Z) : 0;
       this.CT.x = this.pl.x - this.vw() / 2 + lookX;
       this.CT.y = this.pl.y - this.vh() / 2 + lookY;
     } else {
-      // Free camera mode: wide proportional soft edge-pan zone (starts ~78px from edges, quadratic curve!)
+      // Free camera mode: wide proportional soft edge-pan zone (starts ~17% from edges, quadratic curve!)
       if (B.ep && this.inCv && this.mode === 'play') {
-        const marginX = VIEW_W * 0.17; // ~81px wide soft band on each side
-        const marginY = VIEW_H * 0.17; // ~51px wide soft band top/bottom
+        const marginX = this.viewW * 0.17;
+        const marginY = this.viewH * 0.17;
         let fx = 0;
         let fy = 0;
         if (this.MS.x < marginX) fx = -Math.pow((marginX - this.MS.x) / marginX, 1.6);
-        else if (this.MS.x > VIEW_W - marginX) fx = Math.pow((this.MS.x - (VIEW_W - marginX)) / marginX, 1.6);
+        else if (this.MS.x > this.viewW - marginX) fx = Math.pow((this.MS.x - (this.viewW - marginX)) / marginX, 1.6);
         if (this.MS.y < marginY) fy = -Math.pow((marginY - this.MS.y) / marginY, 1.6);
-        else if (this.MS.y > VIEW_H - marginY) fy = Math.pow((this.MS.y - (VIEW_H - marginY)) / marginY, 1.6);
+        else if (this.MS.y > this.viewH - marginY) fy = Math.pow((this.MS.y - (this.viewH - marginY)) / marginY, 1.6);
 
         if (fx !== 0 || fy !== 0) {
           const speed = (B.ps / this.Z) * dt;
@@ -1279,8 +1345,10 @@ export class TowerEngine {
   // --- INPUT HANDLERS (Right-click Move & Attack!) ---
   private handleMouseMove(e: MouseEvent): void {
     const r = this.canvas.getBoundingClientRect();
-    this.MS.x = ((e.clientX - r.left) * VIEW_W) / r.width;
-    this.MS.y = ((e.clientY - r.top) * VIEW_H) / r.height;
+    if (r.width > 0 && r.height > 0) {
+      this.MS.x = ((e.clientX - r.left) * this.viewW) / r.width;
+      this.MS.y = ((e.clientY - r.top) * this.viewH) / r.height;
+    }
     if (this.cdrag) {
       this.CT.x = this.cdrag.cx - (this.MS.x - this.cdrag.x) / this.Z;
       this.CT.y = this.cdrag.cy - (this.MS.y - this.cdrag.y) / this.Z;
@@ -3203,8 +3271,8 @@ export class TowerEngine {
       e.y += e.vy * dt;
       e.x += e.vx * dt + Math.sin(this.worldTime * 1.4 + e.y * 0.05) * 4 * dt;
       if (e.y < -4) {
-        e.y = VIEW_H + 4;
-        e.x = Math.random() * VIEW_W;
+        e.y = this.viewH + 4;
+        e.x = Math.random() * this.viewW;
       }
     }
   }
@@ -3217,9 +3285,9 @@ export class TowerEngine {
     for (const d of this.dustMotes) {
       d.x += d.vx * dt;
       d.y += d.vy * dt;
-      if (d.y < 0) d.y = VIEW_H;
-      if (d.x < 0) d.x = VIEW_W;
-      if (d.x > VIEW_W) d.x = 0;
+      if (d.y < 0) d.y = this.viewH;
+      if (d.x < 0) d.x = this.viewW;
+      if (d.x > this.viewW) d.x = 0;
     }
 
     this.pl.mana = Math.min(stats.maxMana, this.pl.mana + stats.manaRegen * dt);
@@ -4318,9 +4386,9 @@ export class TowerEngine {
   // --- RICHER RENDERING ---
   private draw(): void {
     const x = this.ctx;
-    x.setTransform(RENDER_SCALE, 0, 0, RENDER_SCALE, 0, 0);
+    x.setTransform(this.renderScale, 0, 0, this.renderScale, 0, 0);
     x.imageSmoothingEnabled = false;
-    x.clearRect(0, 0, VIEW_W, VIEW_H);
+    x.clearRect(0, 0, this.viewW, this.viewH);
 
     if (this.mode === 'menu') {
       this.drawMenuBackdrop(x);
@@ -4329,7 +4397,7 @@ export class TowerEngine {
 
     const theme = FLOOR_THEMES[Math.min(FLOOR_THEMES.length - 1, this.floor - 1)];
     x.fillStyle = '#07060a';
-    x.fillRect(0, 0, VIEW_W, VIEW_H);
+    x.fillRect(0, 0, this.viewW, this.viewH);
 
     x.save();
     let sx = 0;
@@ -5107,7 +5175,11 @@ export class TowerEngine {
     if (this.settings.vignette > 0 && this.settings.quality !== 'potato') {
       x.save();
       x.globalAlpha = this.settings.vignette;
-      x.drawImage(this.vignetteCanvas, (this.pl.x - this.CAM.x) * this.Z - 480, (this.pl.y - this.CAM.y) * this.Z - 300);
+      x.drawImage(
+        this.vignetteCanvas,
+        (this.pl.x - this.CAM.x) * this.Z - this.vignetteCanvas.width / 2,
+        (this.pl.y - this.CAM.y) * this.Z - this.vignetteCanvas.height / 2
+      );
       x.restore();
     }
 
@@ -5116,7 +5188,7 @@ export class TowerEngine {
       x.save();
       x.strokeStyle = `rgba(218, 52, 168, ${clamp(this.bossEnragePulse * 0.42, 0, 0.48)})`;
       x.lineWidth = 14;
-      x.strokeRect(7, 7, VIEW_W - 14, VIEW_H - 14);
+      x.strokeRect(7, 7, this.viewW - 14, this.viewH - 14);
       x.restore();
     }
 
@@ -5125,7 +5197,7 @@ export class TowerEngine {
       x.save();
       x.strokeStyle = `rgba(224, 65, 86, ${this.hurtVignette})`;
       x.lineWidth = 10;
-      x.strokeRect(5, 5, VIEW_W - 10, VIEW_H - 10);
+      x.strokeRect(5, 5, this.viewW - 10, this.viewH - 10);
       x.restore();
     }
   }
@@ -5173,15 +5245,15 @@ export class TowerEngine {
   }
 
   private drawMenuBackdrop(x: CanvasRenderingContext2D): void {
-    const g = x.createLinearGradient(0, 0, 0, VIEW_H);
+    const g = x.createLinearGradient(0, 0, 0, this.viewH);
     g.addColorStop(0, '#0a0910');
     g.addColorStop(0.55, '#15121d');
     g.addColorStop(1, '#09080d');
     x.fillStyle = g;
-    x.fillRect(0, 0, VIEW_W, VIEW_H);
+    x.fillRect(0, 0, this.viewW, this.viewH);
 
-    for (let y = 0; y < VIEW_H; y += 16) {
-      for (let xx = 0; xx < VIEW_W; xx += 16) {
+    for (let y = 0; y < this.viewH; y += 16) {
+      for (let xx = 0; xx < this.viewW; xx += 16) {
         if ((xx / 16 + y / 16) % 2 === 0) {
           x.fillStyle = 'rgba(255,255,255,0.015)';
           x.fillRect(xx, y, 16, 16);
@@ -5191,14 +5263,14 @@ export class TowerEngine {
       }
     }
 
-    const cx = VIEW_W / 2;
-    const cy = VIEW_H / 2;
+    const cx = this.viewW / 2;
+    const cy = this.viewH / 2;
     const tg = x.createRadialGradient(cx, cy, 12, cx, cy, 175);
     tg.addColorStop(0, 'rgba(217,154,62,0.16)');
     tg.addColorStop(0.5, 'rgba(120,65,160,0.08)');
     tg.addColorStop(1, 'rgba(0,0,0,0)');
     x.fillStyle = tg;
-    x.fillRect(0, 0, VIEW_W, VIEW_H);
+    x.fillRect(0, 0, this.viewW, this.viewH);
 
     x.save();
     x.translate(cx, cy);
@@ -5671,6 +5743,7 @@ export class TowerEngine {
       activeInputDevice: this.activeInputDevice,
       floorSummary: this.floorSummary,
       settings: { ...this.settings, bindings: { ...this.settings.bindings } },
+      activeResolution: { width: this.canvasW, height: this.canvasH },
     });
   }
 }

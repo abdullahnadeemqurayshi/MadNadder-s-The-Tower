@@ -224,6 +224,17 @@ export interface KeyBindings {
 
 export type GraphicsQuality = 'potato' | 'low' | 'medium' | 'high' | 'ultra';
 export type ColorBlindMode = 'off' | 'protanopia' | 'deuteranopia' | 'tritanopia' | 'high_contrast';
+export type ResolutionMode =
+  | 'auto'
+  | '1080x1024'
+  | '1280x1024'
+  | '1600x1200'
+  | '1920x1080'
+  | '1920x1200'
+  | '2560x1440'
+  | '3440x1440'
+  | '3840x2160'
+  | `${number}x${number}`;
 
 export interface FloorObjective {
   id: string;
@@ -287,6 +298,7 @@ export interface Settings {
   muted: boolean;
   subtitles: boolean;
   quality: GraphicsQuality;
+  resolution: ResolutionMode;
   brightness: number;
   scanlines: boolean;
   vignette: number;
@@ -583,6 +595,7 @@ export interface HudSnapshot {
     wasBoss: boolean;
   } | null;
   settings: Settings;
+  activeResolution: { width: number; height: number };
 }
 
 export interface SaveState {

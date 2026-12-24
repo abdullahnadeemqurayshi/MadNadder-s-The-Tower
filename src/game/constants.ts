@@ -9,6 +9,7 @@ import type {
   NpcVoiceId,
   Quest,
   Rarity,
+  ResolutionMode,
   Settings,
 } from './types';
 export { POE_TREE_META, SKILL_TREES } from './poeTrees';
@@ -48,6 +49,32 @@ export const DEFAULT_BINDINGS: KeyBindings = {
   ep: 1,
 };
 
+export const RESOLUTION_PRESETS: Array<{ id: ResolutionMode; label: string; tag: string }> = [
+  { id: 'auto', label: 'Auto (Native)', tag: 'Fit Screen' },
+  { id: '1080x1024', label: '1080 × 1024', tag: '5:4 Min' },
+  { id: '1280x1024', label: '1280 × 1024', tag: 'SXGA 5:4' },
+  { id: '1600x1200', label: '1600 × 1200', tag: 'UXGA 4:3' },
+  { id: '1920x1080', label: '1920 × 1080', tag: 'FHD 16:9' },
+  { id: '1920x1200', label: '1920 × 1200', tag: 'WUXGA 16:10' },
+  { id: '2560x1440', label: '2560 × 1440', tag: 'QHD 16:9' },
+  { id: '3440x1440', label: '3440 × 1440', tag: '21:9 Wide' },
+  { id: '3840x2160', label: '3840 × 2160', tag: '4K UHD' },
+];
+
+export const MIN_RESOLUTION_WIDTH = 1080;
+export const MIN_RESOLUTION_HEIGHT = 1024;
+export const MAX_RESOLUTION_WIDTH = 7680;
+export const MAX_RESOLUTION_HEIGHT = 4320;
+
+export function parseResolution(res: string | undefined): { width: number; height: number } | null {
+  if (!res || res === 'auto') return null;
+  const match = /^(\d{3,4})x(\d{3,4})$/i.exec(res.trim());
+  if (!match) return null;
+  const width = Math.max(MIN_RESOLUTION_WIDTH, Math.min(MAX_RESOLUTION_WIDTH, parseInt(match[1], 10)));
+  const height = Math.max(MIN_RESOLUTION_HEIGHT, Math.min(MAX_RESOLUTION_HEIGHT, parseInt(match[2], 10)));
+  return { width, height };
+}
+
 export const DEFAULT_SETTINGS: Settings = {
   masterVol: 0.78,
   musicVol: 0.48,
@@ -56,6 +83,7 @@ export const DEFAULT_SETTINGS: Settings = {
   muted: false,
   subtitles: true,
   quality: 'high',
+  resolution: 'auto',
   brightness: 1.0,
   scanlines: false,
   vignette: 0.7,

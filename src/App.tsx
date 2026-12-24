@@ -17,6 +17,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
 import { SkillTreeModal } from './components/SkillTreeModal';
 import { ItemTooltipContent, TooltipShell } from './components/Tooltip';
+import { parseResolution } from './game/constants';
 import { TowerEngine } from './game/engine';
 import { subscribeGamepad } from './game/gamepad';
 import {
@@ -467,21 +468,29 @@ export default function App() {
         </defs>
       </svg>
 
-      {/* Pixel-accurate 480x300 (16:10) game viewport matching camera math */}
+      {/* Dynamic aspect-preserving game viewport supporting 1080x1024 and higher */}
       <div
         className="relative w-full h-full flex items-center justify-center"
         style={{ filter: viewportFilter }}
       >
-        <canvas
-          ref={canvasRef}
-          className="pixelated block bg-[#09080c] max-w-full max-h-full aspect-[480/300] w-full h-auto"
-          style={
-            snap?.mode === 'menu'
-              ? { width: '100vw', height: '100vh', objectFit: 'cover' }
-              : { width: 'min(100vw, 160vh)', height: 'min(100vh, 62.5vw)' }
-          }
-          onContextMenu={(e) => e.preventDefault()}
-        />
+        {(() => {
+          const parsedRes = parseResolution(snap?.settings.resolution);
+          const canvasStyle =
+            snap?.mode === 'menu' || !parsedRes
+              ? { width: '100vw', height: '100vh' }
+              : {
+                  width: `min(100vw, calc(100vh * ${parsedRes.width / parsedRes.height}))`,
+                  height: `min(100vh, calc(100vw * ${parsedRes.height / parsedRes.width}))`,
+                };
+          return (
+            <canvas
+              ref={canvasRef}
+              className="pixelated block bg-[#09080c]"
+              style={canvasStyle}
+              onContextMenu={(e) => e.preventDefault()}
+            />
+          );
+        })()}
       </div>
 
       {/* Optional CRT Scanlines */}
@@ -619,6 +628,7 @@ export default function App() {
       {snap && modal === 'settings' && (
         <SettingsModal
           settings={snap.settings}
+          activeResolution={snap.activeResolution}
           isMidRun={snap.mode !== 'menu'}
           onSave={(next) => engineRef.current?.saveSettings(next)}
           onClose={closeModal}
