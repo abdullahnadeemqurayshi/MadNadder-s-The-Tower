@@ -355,7 +355,7 @@ export class AudioEngine {
   unlock(): void {
     if (this.unlocked && this.ctx) {
       if (this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
+        this.ctx.resume().then(() => this.flushSequencerIfIdle()).catch(() => {});
       }
       return;
     }
@@ -435,7 +435,15 @@ export class AudioEngine {
 
       this.unlocked = true;
       this.applyVolumes();
-      this.startSequencer();
+      this.ctx.addEventListener?.('statechange', () => {
+        if (this.ctx?.state === 'running') {
+          this.flushSequencerIfIdle();
+        }
+      });
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().then(() => this.flushSequencerIfIdle()).catch(() => {});
+      }
+      this.startSequencer(true);
     } catch {
       // Ignore audio errors on restricted devices
     }
@@ -470,69 +478,82 @@ export class AudioEngine {
     this.sfxGain.gain.setTargetAtTime(this.settings.sfxVol, now, 0.03);
   }
 
-  private startSequencer(): void {
+  private flushSequencerIfIdle(): void {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (this.step === 0) {
+      if (this.musicTimer !== null) {
+        clearTimeout(this.musicTimer);
+        this.musicTimer = null;
+      }
+      this.startSequencer(true);
+    }
+  }
+
+  private startSequencer(immediate = false): void {
     if (this.musicTimer !== null) return;
     const tick = () => {
       const tr = TRACKS[this.mood];
       const stepMs = (60 / tr.bpm / 2) * 1000;
       const stepSec = stepMs / 1000;
-      if (this.ctx && this.musicGain && this.ctx.state === 'running' && !this.settings.muted) {
-        const now = this.ctx.currentTime;
-        const i = this.step % tr.lead.length;
-        const gr = tr.grandeur;
+      if (this.ctx && this.musicGain && this.ctx.state === 'running') {
+        if (!this.settings.muted) {
+          const now = this.ctx.currentTime;
+          const i = this.step % tr.lead.length;
+          const gr = tr.grandeur;
 
-        // 1. Triple-layered heroic horn / choir-lead ensemble with warm stereo width
-        const lf = tr.lead[i];
-        if (lf > 0) {
-          const leadAmp = (tr.leadWave === 'sawtooth' ? 0.072 : 0.1) * gr;
-          this.playMusicTone(lf, tr.leadWave, leadAmp, stepSec * 1.95, 2400, now, -0.22, true, 0.018);
-          this.playMusicTone(lf * 1.0048, 'triangle', leadAmp * 0.72, stepSec * 1.9, 2000, now, 0.22, true, 0.02);
-          // Rich octave-below orchestral cello/horn doubling on dramatic motifs
-          if (i >= 32 || this.mood === 'boss' || this.mood === 'miniboss' || this.mood === 'menu') {
-            this.playMusicTone(lf * 0.5, 'sawtooth', leadAmp * 0.42, stepSec * 1.85, 920, now, 0, true, 0.028);
+          // 1. Triple-layered heroic horn / choir-lead ensemble with warm stereo width
+          const lf = tr.lead[i];
+          if (lf > 0) {
+            const leadAmp = (tr.leadWave === 'sawtooth' ? 0.072 : 0.1) * gr;
+            this.playMusicTone(lf, tr.leadWave, leadAmp, stepSec * 1.95, 2400, now, -0.22, true, 0.018);
+            this.playMusicTone(lf * 1.0048, 'triangle', leadAmp * 0.72, stepSec * 1.9, 2000, now, 0.22, true, 0.02);
+            // Rich octave-below orchestral cello/horn doubling on dramatic motifs
+            if (i >= 32 || this.mood === 'boss' || this.mood === 'miniboss' || this.mood === 'menu') {
+              this.playMusicTone(lf * 0.5, 'sawtooth', leadAmp * 0.42, stepSec * 1.85, 920, now, 0, true, 0.028);
+            }
           }
-        }
 
-        // 2. Shimmering stereo ping-pong harp / harpsichord ostinato
-        const af = tr.arp[i];
-        if (af > 0) {
-          const pan = (i % 2 === 0 ? -1 : 1) * 0.48;
-          this.playMusicTone(af, 'triangle', 0.062 * gr, stepSec * 1.45, 2200, now, pan, true, 0.006);
-        }
+          // 2. Shimmering stereo ping-pong harp / harpsichord ostinato
+          const af = tr.arp[i];
+          if (af > 0) {
+            const pan = (i % 2 === 0 ? -1 : 1) * 0.48;
+            this.playMusicTone(af, 'triangle', 0.062 * gr, stepSec * 1.45, 2200, now, pan, true, 0.006);
+          }
 
-        // 3. Deep Pipe Organ / Sub Bass foundation
-        const bf = tr.bass[i];
-        if (bf > 0) {
-          this.playMusicTone(bf, 'sine', 0.2 * gr, stepSec * 2.1, 280, now, 0, false, 0.01);
-          this.playMusicTone(bf, 'sawtooth', 0.06 * gr, stepSec * 1.65, 480, now, 0, true, 0.018);
-        }
+          // 3. Deep Pipe Organ / Sub Bass foundation
+          const bf = tr.bass[i];
+          if (bf > 0) {
+            this.playMusicTone(bf, 'sine', 0.2 * gr, stepSec * 2.1, 280, now, 0, false, 0.01);
+            this.playMusicTone(bf, 'sawtooth', 0.06 * gr, stepSec * 1.65, 480, now, 0, true, 0.018);
+          }
 
-        // 4. Sweeping Cathedral Brass & Choir "Aah" Chord Voicings
-        const chordHit = tr.chords.find((c) => c.step === i);
-        if (chordHit) {
-          const chordDur = stepSec * 7.8;
-          this.playBrassChord(chordHit.notes, chordDur, 0.032 * gr, now);
-          this.playChoirPad(chordHit.notes[0] * 2, chordDur, 0.034 * gr, now);
-        }
+          // 4. Sweeping Cathedral Brass & Choir "Aah" Chord Voicings
+          const chordHit = tr.chords.find((c) => c.step === i);
+          if (chordHit) {
+            const chordDur = stepSec * 7.8;
+            this.playBrassChord(chordHit.notes, chordDur, 0.032 * gr, now);
+            this.playChoirPad(chordHit.notes[0] * 2, chordDur, 0.034 * gr, now);
+          }
 
-        // 5. Thundering Orchestral Timpani kettle drum
-        const tp = tr.timpani[i];
-        if (tp > 0) {
-          this.playTimpani(tp, now, 0.22 * gr);
-        }
+          // 5. Thundering Orchestral Timpani kettle drum
+          const tp = tr.timpani[i];
+          if (tp > 0) {
+            this.playTimpani(tp, now, 0.22 * gr);
+          }
 
-        // 6. Symphonic Percussion + Crash Cymbals on grand climaxes
-        const d = tr.drums[i];
-        if (d === 1 || d === 4 || d === 5) this.playDrumKick(now);
-        if (d === 2) this.playDrumSnare(now);
-        if (d === 3 || d === 4) this.playDrumHat(now);
-        if (d === 5) this.playCymbal(now, 0.08 * gr);
+          // 6. Symphonic Percussion + Crash Cymbals on grand climaxes
+          const d = tr.drums[i];
+          if (d === 1 || d === 4 || d === 5) this.playDrumKick(now);
+          if (d === 2) this.playDrumSnare(now);
+          if (d === 3 || d === 4) this.playDrumHat(now);
+          if (d === 5) this.playCymbal(now, 0.08 * gr);
+        }
+        this.step++;
       }
 
-      this.step++;
       this.musicTimer = window.setTimeout(tick, stepMs);
     };
-    this.musicTimer = window.setTimeout(tick, 120);
+    this.musicTimer = window.setTimeout(tick, immediate ? 0 : 120);
   }
 
   private playMusicTone(

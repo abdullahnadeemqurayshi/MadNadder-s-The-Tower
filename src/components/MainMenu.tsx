@@ -92,9 +92,9 @@ export function MainMenu({
   const diff = DIFFICULTY_MODS[difficulty];
 
   const menuActions: Array<{
-    id: 'new' | 'cont' | 'set';
+    id: 'new' | 'cont';
     label: string;
-    variant: 'gold' | 'royal' | 'slate';
+    variant: 'gold' | 'royal';
     run: () => void;
   }> = [
     {
@@ -113,12 +113,6 @@ export function MainMenu({
           },
         ]
       : []),
-    {
-      id: 'set',
-      label: 'Settings',
-      variant: 'slate',
-      run: () => onOpenSettings(),
-    },
   ];
 
   const safeFocusIdx = Math.min(focusIdx, menuActions.length - 1);

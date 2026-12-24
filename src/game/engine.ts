@@ -264,6 +264,7 @@ export class TowerEngine {
   private boundContextMenu: (e: MouseEvent) => void;
   private boundGpConnect: (e: Event) => void;
   private boundGpDisconnect: () => void;
+  private boundAudioUnlock: () => void;
 
   public onOpenShop?: () => void;
   public onGamepadAction?: (
@@ -369,6 +370,10 @@ export class TowerEngine {
       this.emit();
     };
 
+    this.boundAudioUnlock = () => {
+      this.audio.unlock();
+    };
+
     window.addEventListener('contextmenu', this.boundContextMenu, { capture: true });
     document.addEventListener('contextmenu', this.boundContextMenu, { capture: true });
     this.canvas.addEventListener('contextmenu', this.boundContextMenu, { capture: true });
@@ -380,6 +385,10 @@ export class TowerEngine {
     this.canvas.addEventListener('wheel', this.boundWheel, { passive: false });
     window.addEventListener('gamepadconnected', this.boundGpConnect);
     window.addEventListener('gamepaddisconnected', this.boundGpDisconnect);
+    window.addEventListener('pointerdown', this.boundAudioUnlock, { capture: true, passive: true });
+    window.addEventListener('keydown', this.boundAudioUnlock, { capture: true, passive: true });
+    window.addEventListener('touchstart', this.boundAudioUnlock, { capture: true, passive: true });
+    window.addEventListener('click', this.boundAudioUnlock, { capture: true, passive: true });
 
     try {
       const gps = navigator.getGamepads?.() ?? [];
@@ -388,6 +397,8 @@ export class TowerEngine {
       // ignore
     }
 
+    this.audio.setMood('menu');
+    this.audio.unlock();
     this.startLoop();
     this.emit();
   }
@@ -411,6 +422,10 @@ export class TowerEngine {
     this.canvas.removeEventListener('wheel', this.boundWheel);
     window.removeEventListener('gamepadconnected', this.boundGpConnect);
     window.removeEventListener('gamepaddisconnected', this.boundGpDisconnect);
+    window.removeEventListener('pointerdown', this.boundAudioUnlock, { capture: true });
+    window.removeEventListener('keydown', this.boundAudioUnlock, { capture: true });
+    window.removeEventListener('touchstart', this.boundAudioUnlock, { capture: true });
+    window.removeEventListener('click', this.boundAudioUnlock, { capture: true });
     this.audio.dispose();
   }
 
@@ -2895,6 +2910,7 @@ export class TowerEngine {
       }
       if (gp.connected) {
         if (hasGamepadActivity(gp)) {
+          this.audio.unlock();
           this.setInputDevice('gamepad');
         }
         emitGamepadSample(gp, dt);
