@@ -46,6 +46,51 @@ export default function App() {
   const [snap, setSnap] = useState<HudSnapshot | null>(null);
   const [modal, setModal] = useState<ActiveModal>('none');
   const [hasSave, setHasSave] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined'
+      ? Boolean(document.fullscreenElement || (document as unknown as { webkitFullscreenElement?: Element }).webkitFullscreenElement)
+      : false
+  );
+
+  useEffect(() => {
+    const syncFs = () => {
+      const doc = document as unknown as { fullscreenElement?: Element; webkitFullscreenElement?: Element };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    document.addEventListener('fullscreenchange', syncFs);
+    document.addEventListener('webkitfullscreenchange', syncFs);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFs);
+      document.removeEventListener('webkitfullscreenchange', syncFs);
+    };
+  }, []);
+
+  const toggleFullscreen = async () => {
+    const doc = document as unknown as {
+      fullscreenElement?: Element;
+      webkitFullscreenElement?: Element;
+      exitFullscreen?: () => Promise<void>;
+      webkitExitFullscreen?: () => Promise<void>;
+    };
+    const rootEl = document.documentElement as unknown as {
+      requestFullscreen?: () => Promise<void>;
+      webkitRequestFullscreen?: () => Promise<void>;
+    };
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) await doc.exitFullscreen();
+        else if (doc.webkitExitFullscreen) await doc.webkitExitFullscreen();
+      } else if (rootEl.requestFullscreen) {
+        await rootEl.requestFullscreen();
+      } else if (rootEl.webkitRequestFullscreen) {
+        await rootEl.webkitRequestFullscreen();
+      } else {
+        engineRef.current?.showToast('Fullscreen not supported in this browser/embed — press F11', '#f2b84b', 'warn');
+      }
+    } catch {
+      engineRef.current?.showToast('Fullscreen blocked by embed frame — open app directly or press F11', '#f2b84b', 'warn');
+    }
+  };
 
   // Initialize game engine once
   useEffect(() => {
@@ -429,12 +474,13 @@ export default function App() {
 
   const cbMode = snap?.settings.colorBlind ?? 'off';
   const brightness = snap?.settings.brightness ?? 1.0;
-  const filterParts = [`brightness(${brightness})`];
+  const filterParts: string[] = [];
+  if (Math.abs(brightness - 1.0) > 0.001) filterParts.push(`brightness(${brightness})`);
   if (cbMode === 'protanopia') filterParts.push('url(#cb-protanopia)');
   else if (cbMode === 'deuteranopia') filterParts.push('url(#cb-deuteranopia)');
   else if (cbMode === 'tritanopia') filterParts.push('url(#cb-tritanopia)');
   else if (cbMode === 'high_contrast') filterParts.push('contrast(1.25) saturate(1.18)');
-  const viewportFilter = filterParts.join(' ');
+  const viewportFilter = filterParts.length > 0 ? filterParts.join(' ') : undefined;
 
   return (
     <div
@@ -471,10 +517,12 @@ export default function App() {
       {/* Dynamic aspect-preserving game viewport supporting 1080x1024 and higher */}
       <div
         className="relative w-full h-full flex items-center justify-center"
-        style={{ filter: viewportFilter }}
+        style={viewportFilter ? { filter: viewportFilter } : undefined}
       >
         {(() => {
           const parsedRes = parseResolution(snap?.settings.resolution);
+          const physW = typeof window !== 'undefined' ? Math.round(window.innerWidth * (window.devicePixelRatio || 1)) : 1920;
+          const isSupersampling = Boolean(parsedRes && parsedRes.width > physW);
           const canvasStyle =
             snap?.mode === 'menu' || !parsedRes
               ? { width: '100vw', height: '100vh' }
@@ -485,7 +533,7 @@ export default function App() {
           return (
             <canvas
               ref={canvasRef}
-              className="pixelated block bg-[#09080c]"
+              className={`${isSupersampling ? '' : 'pixelated '}block bg-[#09080c]`}
               style={canvasStyle}
               onContextMenu={(e) => e.preventDefault()}
             />
@@ -510,6 +558,8 @@ export default function App() {
             engineRef.current?.continueRun();
           }}
           onOpenSettings={() => setModal('settings')}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
           onHoverSfx={() => engineRef.current?.playMenuMove()}
           onClickSfx={() => engineRef.current?.playMenuClick()}
           inputDisabled={modal !== 'none'}
@@ -538,6 +588,8 @@ export default function App() {
           onAscend={() => engineRef.current?.openFloorClearSummary()}
           onCycleCompanionMode={() => engineRef.current?.cycleCompanionMode()}
           onOpenMap={() => openModal('map')}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
           hideToast={modal !== 'none'}
         />
       )}
@@ -629,6 +681,8 @@ export default function App() {
         <SettingsModal
           settings={snap.settings}
           activeResolution={snap.activeResolution}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={toggleFullscreen}
           isMidRun={snap.mode !== 'menu'}
           onSave={(next) => engineRef.current?.saveSettings(next)}
           onClose={closeModal}

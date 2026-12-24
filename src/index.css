@@ -18,7 +18,7 @@
     background-color: #0c0b10;
     color: #e7e4ec;
     font-family: var(--font-body);
-    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
   }
 
   .font-display {
@@ -132,9 +132,8 @@
     background-clip: text;
     color: transparent;
     filter:
-      drop-shadow(0 3px 0 #3f2108)
-      drop-shadow(0 3px 0 #07050c)
-      drop-shadow(0 10px 22px rgba(0, 0, 0, 0.85));
+      drop-shadow(0 2px 0 #3f2108)
+      drop-shadow(0 4px 0 #07050c);
   }
 
   .snes-bar-gloss {

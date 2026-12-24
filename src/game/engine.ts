@@ -271,6 +271,8 @@ export class TowerEngine {
   private boundGpDisconnect: () => void;
   private boundAudioUnlock: () => void;
   private boundResize: () => void;
+  private boundFsChange: () => void;
+  private resizeObserver: ResizeObserver | null = null;
 
   public onOpenShop?: () => void;
   public onGamepadAction?: (
@@ -383,6 +385,11 @@ export class TowerEngine {
         this.applyResolution(true);
       }
     };
+    this.boundFsChange = () => {
+      if (this.settings.resolution === 'auto') {
+        this.applyResolution(true);
+      }
+    };
 
     window.addEventListener('contextmenu', this.boundContextMenu, { capture: true });
     document.addEventListener('contextmenu', this.boundContextMenu, { capture: true });
@@ -400,6 +407,16 @@ export class TowerEngine {
     window.addEventListener('touchstart', this.boundAudioUnlock, { capture: true, passive: true });
     window.addEventListener('click', this.boundAudioUnlock, { capture: true, passive: true });
     window.addEventListener('resize', this.boundResize);
+    document.addEventListener('fullscreenchange', this.boundFsChange);
+    document.addEventListener('webkitfullscreenchange', this.boundFsChange);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => {
+        if (this.settings.resolution === 'auto') {
+          this.applyResolution(true);
+        }
+      });
+      this.resizeObserver.observe(this.canvas);
+    }
 
     try {
       const gps = navigator.getGamepads?.() ?? [];
@@ -422,6 +439,8 @@ export class TowerEngine {
 
   public dispose(): void {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     window.removeEventListener('contextmenu', this.boundContextMenu, { capture: true });
     document.removeEventListener('contextmenu', this.boundContextMenu, { capture: true });
     this.canvas.removeEventListener('contextmenu', this.boundContextMenu, { capture: true });
@@ -438,15 +457,19 @@ export class TowerEngine {
     window.removeEventListener('touchstart', this.boundAudioUnlock, { capture: true });
     window.removeEventListener('click', this.boundAudioUnlock, { capture: true });
     window.removeEventListener('resize', this.boundResize);
+    document.removeEventListener('fullscreenchange', this.boundFsChange);
+    document.removeEventListener('webkitfullscreenchange', this.boundFsChange);
     this.audio.dispose();
   }
 
   private resolveTargetResolution(): { width: number; height: number } {
     const parsed = parseResolution(this.settings?.resolution);
     if (parsed) return parsed;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.round(Math.max(480, window.innerWidth) * dpr);
-    const h = Math.round(Math.max(300, window.innerHeight) * dpr);
+    const dpr = Math.min(window.devicePixelRatio || 1, 3);
+    const cssW = this.canvas.clientWidth > 0 ? this.canvas.clientWidth : window.innerWidth;
+    const cssH = this.canvas.clientHeight > 0 ? this.canvas.clientHeight : window.innerHeight;
+    const w = Math.round(Math.max(480, cssW) * dpr);
+    const h = Math.round(Math.max(300, cssH) * dpr);
     return { width: w, height: h };
   }
 
@@ -2925,7 +2948,7 @@ export class TowerEngine {
     this.shakeMag = Math.max(this.shakeMag, mag * mult);
   }
 
-  private showToast(text: string, color: string, kind: 'info' | 'warn' = 'info'): void {
+  public showToast(text: string, color: string, kind: 'info' | 'warn' = 'info'): void {
     this.toast = { text, color, id: this.toastSeq++, kind };
     this.toastTimer = kind === 'warn' ? 3.0 : 2.8;
   }
@@ -4694,8 +4717,16 @@ export class TowerEngine {
     }
     x.globalAlpha = 1;
 
-    // Depth-sorted entities
+    // Depth-sorted entities & queued native-pixel labels
     const drawList: { y: number; fn: () => void }[] = [];
+    const worldLabels: Array<{
+      x: number;
+      y: number;
+      text: string;
+      size: number;
+      font: 'mono' | 'display';
+      color: string;
+    }> = [];
 
     for (const p of this.dungeon.props) {
       if (p.broken || !this.isTileExplored(p.x, p.y)) continue;
@@ -4750,10 +4781,7 @@ export class TowerEngine {
             x.fillStyle = g;
             x.fillRect(p.x - 34, p.y - 34, 68, 68);
             drawNpc16Bit(x, { spriteKey: 'npc_merchant', x: p.x, y: p.y + 4, accent: '#f2b84b' }, this.worldTime);
-            x.font = 'bold 5px "JetBrains Mono", monospace';
-            x.textAlign = 'center';
-            x.fillStyle = '#f2b84b';
-            x.fillText('MERCHANT', p.x, p.y - 23 + bob);
+            worldLabels.push({ x: p.x, y: p.y - 23 + bob, text: 'MERCHANT', size: 5, font: 'mono', color: '#f2b84b' });
           }
         },
       });
@@ -4775,10 +4803,7 @@ export class TowerEngine {
           const sp = getSprite(lv.pulled ? 'lever_on' : 'lever_off');
           if (sp) x.drawImage(sp, Math.round(lv.x - 8), Math.round(lv.y - 10), sp.width / SPRITE_HD_SCALE, sp.height / SPRITE_HD_SCALE);
           if (!lv.pulled) {
-            x.font = 'bold 5px "Silkscreen", monospace';
-            x.textAlign = 'center';
-            x.fillStyle = '#f2c977';
-            x.fillText('LEVER', lv.x, lv.y - 12);
+            worldLabels.push({ x: lv.x, y: lv.y - 12, text: 'LEVER', size: 5, font: 'display', color: '#f2c977' });
           }
         },
       });
@@ -4801,10 +4826,7 @@ export class TowerEngine {
           const sp = getSprite(br.lit ? 'brazier_on' : 'brazier_off');
           if (sp) x.drawImage(sp, Math.round(br.x - 8), Math.round(br.y - 12), sp.width / SPRITE_HD_SCALE, sp.height / SPRITE_HD_SCALE);
           if (!br.lit) {
-            x.font = 'bold 5px "Silkscreen", monospace';
-            x.textAlign = 'center';
-            x.fillStyle = '#ffbd73';
-            x.fillText('LIGHT', br.x, br.y - 13);
+            worldLabels.push({ x: br.x, y: br.y - 13, text: 'LIGHT', size: 5, font: 'display', color: '#ffbd73' });
           }
         },
       });
@@ -4825,14 +4847,9 @@ export class TowerEngine {
             x.fillRect(npc.x - 26, npc.y - 26, 52, 52);
           }
           drawNpc16Bit(x, npc, this.worldTime, !isLive);
-          x.font = 'bold 5px "JetBrains Mono", monospace';
-          x.textAlign = 'center';
-          x.fillStyle = npc.accent;
-          x.fillText(npc.name.toUpperCase(), npc.x, npc.y - 25 + bob);
+          worldLabels.push({ x: npc.x, y: npc.y - 25 + bob, text: npc.name.toUpperCase(), size: 5, font: 'mono', color: npc.accent });
           if (!npc.talked) {
-            x.font = 'bold 8px "Silkscreen", monospace';
-            x.fillStyle = '#ffe270';
-            x.fillText('!', npc.x, npc.y - 32 + bob);
+            worldLabels.push({ x: npc.x, y: npc.y - 32 + bob, text: '!', size: 8, font: 'display', color: '#ffe270' });
           }
         },
       });
@@ -4897,10 +4914,7 @@ export class TowerEngine {
           drawEnemy16Bit(x, en, this.worldTime, !isLive && !en.seenByPlayer);
 
           if (en.alertTimer > 0) {
-            x.font = 'bold 9px "JetBrains Mono", monospace';
-            x.textAlign = 'center';
-            x.fillStyle = '#ffdf5e';
-            x.fillText('!', en.x, en.y - en.size - 16);
+            worldLabels.push({ x: en.x, y: en.y - en.size - 16, text: '!', size: 9, font: 'mono', color: '#ffdf5e' });
           }
 
           if (en.hp < en.maxHp && !en.isBoss && !en.isMiniBoss) {
@@ -5051,18 +5065,6 @@ export class TowerEngine {
     }
     x.globalAlpha = 1;
 
-    // Floating damage/loot texts
-    x.textAlign = 'center';
-    for (const t of this.texts) {
-      x.globalAlpha = clamp(t.life / t.maxLife, 0, 1);
-      x.font = t.big ? 'bold 8px "JetBrains Mono", monospace' : 'bold 7px "JetBrains Mono", monospace';
-      x.fillStyle = '#09080c';
-      x.fillText(t.text, Math.round(t.x) + 1, Math.round(t.y) + 1);
-      x.fillStyle = t.color;
-      x.fillText(t.text, Math.round(t.x), Math.round(t.y));
-    }
-    x.globalAlpha = 1;
-
     // Three-state feathered fog-of-war:
     // 1. Ungenerated / Unexplored -> opaque deep void shroud
     // 2. Explored but outside live player area -> cool dusk frozen-memory veil
@@ -5180,6 +5182,47 @@ export class TowerEngine {
         (this.pl.x - this.CAM.x) * this.Z - this.vignetteCanvas.width / 2,
         (this.pl.y - this.CAM.y) * this.Z - this.vignetteCanvas.height / 2
       );
+      x.restore();
+    }
+
+    // Native-pixel crisp text pass (world labels + floating damage/loot texts)
+    if (worldLabels.length > 0 || this.texts.length > 0) {
+      const pxScale = this.Z * this.renderScale;
+      const camX = this.CAM.x - sx;
+      const camY = this.CAM.y - sy;
+      x.save();
+      x.setTransform(1, 0, 0, 1, 0, 0);
+      x.textAlign = 'center';
+      x.textBaseline = 'alphabetic';
+      x.lineJoin = 'round';
+      const labelStroke = Math.max(2, Math.round(pxScale * 0.65));
+      for (const lbl of worldLabels) {
+        const fontPx = Math.max(11, Math.round(lbl.size * pxScale));
+        const tx = Math.round((lbl.x - camX) * pxScale);
+        const ty = Math.round((lbl.y - camY) * pxScale);
+        x.font =
+          lbl.font === 'display'
+            ? `bold ${fontPx}px "Silkscreen", monospace`
+            : `bold ${fontPx}px "JetBrains Mono", monospace`;
+        x.lineWidth = labelStroke;
+        x.strokeStyle = 'rgba(7, 6, 11, 0.92)';
+        x.strokeText(lbl.text, tx, ty);
+        x.fillStyle = lbl.color;
+        x.fillText(lbl.text, tx, ty);
+      }
+      const dmgStroke = Math.max(2, Math.round(pxScale * 0.78));
+      for (const t of this.texts) {
+        x.globalAlpha = clamp(t.life / t.maxLife, 0, 1);
+        const fontPx = Math.max(13, Math.round((t.big ? 8.5 : 7) * pxScale));
+        const tx = Math.round((t.x - camX) * pxScale);
+        const ty = Math.round((t.y - camY) * pxScale);
+        x.font = `bold ${fontPx}px "JetBrains Mono", monospace`;
+        x.lineWidth = dmgStroke;
+        x.strokeStyle = '#09080c';
+        x.strokeText(t.text, tx, ty);
+        x.fillStyle = t.color;
+        x.fillText(t.text, tx, ty);
+      }
       x.restore();
     }
 

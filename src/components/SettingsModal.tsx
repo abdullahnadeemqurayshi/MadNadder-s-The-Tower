@@ -14,6 +14,8 @@ import type { ColorBlindMode, DifficultyId, GraphicsQuality, KeyBindings, Resolu
 interface SettingsModalProps {
   settings: Settings;
   activeResolution?: { width: number; height: number };
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   isMidRun?: boolean;
   onSave: (next: Settings) => void;
   onClose: () => void;
@@ -26,6 +28,8 @@ type Tab = 'audio' | 'graphics' | 'camera' | 'gameplay';
 export function SettingsModal({
   settings,
   activeResolution,
+  isFullscreen = false,
+  onToggleFullscreen,
   isMidRun = false,
   onSave,
   onClose,
@@ -193,6 +197,34 @@ export function SettingsModal({
 
           {tab === 'graphics' && (
             <div className="space-y-4">
+              {/* Display Mode: Windowed / Fullscreen */}
+              {onToggleFullscreen && (
+                <div className="flex items-center justify-between pb-3 border-b border-[#221e2c]">
+                  <div>
+                    <div className="font-medium text-[#e7e4ec]">Display Mode</div>
+                    <div className="text-[11px] text-[#8e889e]">Toggle between windowed and true fullscreen</div>
+                  </div>
+                  <div className="flex gap-1 bg-[#181521] p-1 border border-[#2a2538]">
+                    <button
+                      onClick={() => isFullscreen && onToggleFullscreen()}
+                      className={`px-3 py-1 text-[11px] cursor-pointer transition-colors ${
+                        !isFullscreen ? 'bg-[#d99a3e] text-[#110d08] font-semibold' : 'text-[#9b95aa] hover:text-[#e7e4ec]'
+                      }`}
+                    >
+                      Windowed
+                    </button>
+                    <button
+                      onClick={() => !isFullscreen && onToggleFullscreen()}
+                      className={`px-3 py-1 text-[11px] cursor-pointer transition-colors ${
+                        isFullscreen ? 'bg-[#d99a3e] text-[#110d08] font-semibold' : 'text-[#9b95aa] hover:text-[#e7e4ec]'
+                      }`}
+                    >
+                      Fullscreen
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Display Resolution Selector (1080x1024 and above + Auto Native) */}
               <div className="space-y-2 pb-3 border-b border-[#221e2c]">
                 <div className="flex items-center justify-between">

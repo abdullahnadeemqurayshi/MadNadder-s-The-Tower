@@ -7,6 +7,8 @@ import {
   Gamepad2,
   GitBranch,
   Map as MapIcon,
+  Maximize2,
+  Minimize2,
   Pause,
   ScrollText,
   Store,
@@ -35,6 +37,8 @@ interface HUDProps {
   onAscend: () => void;
   onCycleCompanionMode: () => void;
   onOpenMap?: () => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   hideToast?: boolean;
 }
 
@@ -54,6 +58,8 @@ export function HUD({
   onAscend,
   onCycleCompanionMode,
   onOpenMap,
+  isFullscreen = false,
+  onToggleFullscreen,
   hideToast,
 }: HUDProps) {
   const cls = CLASSES[snap.classId];
@@ -371,6 +377,15 @@ export function HUD({
                     : 'Pad'}
                 </span>
               </span>
+            )}
+            {onToggleFullscreen && (
+              <button
+                onClick={onToggleFullscreen}
+                title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+                className="p-2 bg-[#14121c]/90 border border-[#312d3d] text-[#c7c2d4] hover:border-[#d99a3e] hover:text-[#f5c273] transition-colors cursor-pointer"
+              >
+                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+              </button>
             )}
             <button
               onClick={onToggleMute}
