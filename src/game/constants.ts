@@ -137,7 +137,7 @@ export const DIFFICULTY_MODS: Record<
   },
 };
 
-export const RARITY_ORDER: Rarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic', 'boss'];
+export const RARITY_ORDER: Rarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic', 'boss', 'transcendent'];
 
 export const RARITY_META: Record<
   Rarity,
@@ -198,6 +198,14 @@ export const RARITY_META: Record<
     bg: 'rgba(255,140,43,0.16)',
     border: '#d15a11',
     mult: 4.1,
+  },
+  transcendent: {
+    label: 'Transcendent',
+    symbol: '✧',
+    color: '#d89bff',
+    bg: 'rgba(168,76,255,0.2)',
+    border: '#b44cff',
+    mult: 5.2,
   },
 };
 
@@ -577,7 +585,7 @@ export const MIMIC_TEMPLATE: EnemyTemplate = {
 };
 
 export const MINIBOSS_TEMPLATE: EnemyTemplate = {
-  id: 'iron_warden', name: 'The Iron Warden', spriteKey: 'boss_warden', hp: 980, damage: 34, armor: 14, speed: 56, range: 36, attackCd: 1.15, xp: 340, gold: 210, size: 23, isMiniBoss: true, minFloor: 5, maxFloor: 5, dropChance: 1.0,
+  id: 'iron_warden', name: 'The Iron Warden', spriteKey: 'boss_warden', hp: 4400, damage: 54, armor: 22, speed: 65, range: 56, attackCd: 1.0, xp: 680, gold: 440, size: 46, isMiniBoss: true, minFloor: 5, maxFloor: 5, dropChance: 1.0,
   wornLoot: [
     { slot: 'weapon', spriteKeys: ['item_sword'], names: ['Warden’s Ironbreaker'] },
     { slot: 'armor', spriteKeys: ['item_armor'], names: ['Warden’s Bulwark Plate'] },
@@ -586,7 +594,7 @@ export const MINIBOSS_TEMPLATE: EnemyTemplate = {
 };
 
 export const BOSS_TEMPLATE: EnemyTemplate = {
-  id: 'obsidian_archon', name: 'Heilbrynn the Damned', spriteKey: 'boss_archon', hp: 2850, damage: 46, armor: 18, speed: 62, range: 215, attackCd: 1.12, xp: 850, gold: 650, isRanged: true, projColor: '#df69ff', size: 27, isBoss: true, minFloor: 10, maxFloor: 10, dropChance: 1.0,
+  id: 'obsidian_archon', name: 'Heilbrynn the Damned', spriteKey: 'boss_archon', hp: 12000, damage: 74, armor: 26, speed: 74, range: 255, attackCd: 0.94, xp: 1850, gold: 1250, isRanged: true, projColor: '#df69ff', size: 56, isBoss: true, minFloor: 10, maxFloor: 10, dropChance: 1.0,
   wornLoot: [
     { slot: 'weapon', spriteKeys: ['item_staff'], names: ['Scepter of the Damned'] },
     { slot: 'amulet', spriteKeys: ['item_amulet'], names: ['Obsidian Heartstone'] },

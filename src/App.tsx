@@ -12,6 +12,7 @@ import { FloorClearModal } from './components/FloorClearModal';
 import { FullMapModal } from './components/FullMapModal';
 import { HUD } from './components/HUD';
 import { InventoryModal } from './components/InventoryModal';
+import { ItemEncyclopediaModal } from './components/ItemEncyclopediaModal';
 import { LoadingScreen } from './components/LoadingScreen';
 import { MainMenu } from './components/MainMenu';
 import { QuestModal } from './components/QuestModal';
@@ -19,7 +20,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
 import { SkillTreeModal } from './components/SkillTreeModal';
 import { clearAllTooltips, ItemTooltipContent, TooltipShell } from './components/Tooltip';
-import { parseResolution } from './game/constants';
+import { INV_MAX, parseResolution } from './game/constants';
 import { TowerEngine } from './game/engine';
 import { subscribeGamepad } from './game/gamepad';
 import {
@@ -33,7 +34,7 @@ import {
 } from './game/gamepadNav';
 import type { HudSnapshot } from './game/types';
 
-type ActiveModal = 'none' | 'inventory' | 'skills' | 'quests' | 'shop' | 'settings' | 'command' | 'map';
+type ActiveModal = 'none' | 'inventory' | 'skills' | 'quests' | 'shop' | 'settings' | 'command' | 'encyclopedia' | 'map';
 
 function formatTime(sec: number): string {
   const m = Math.floor(sec / 60);
@@ -197,8 +198,47 @@ export default function App() {
   // Universal controller navigation across Main Menu, all modals, Floor Clear, Victory, Game Over
   const modalRef = useRef<ActiveModal>(modal);
   const modeRef = useRef<HudSnapshot['mode'] | undefined>(snap?.mode);
+  const snapRef = useRef<HudSnapshot | null>(snap);
   modalRef.current = modal;
   modeRef.current = snap?.mode;
+  snapRef.current = snap;
+
+  // Prevent browser back/forward side-buttons (button 3/4), Alt+Arrow navigation, or history popstate from unloading an active run
+  useEffect(() => {
+    try {
+      window.history.replaceState({ towerGuard: true }, '', window.location.href);
+      window.history.pushState({ towerGuard: true }, '', window.location.href);
+    } catch {
+      // ignore sandboxed history restrictions
+    }
+
+    const blockNavButtons = (e: MouseEvent) => {
+      if (e.button >= 3) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    const onPopState = () => {
+      const md = modeRef.current;
+      if (md && md !== 'menu') {
+        try {
+          window.history.pushState({ towerGuard: true }, '', window.location.href);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('mousedown', blockNavButtons, { capture: true });
+    window.addEventListener('mouseup', blockNavButtons, { capture: true });
+    window.addEventListener('auxclick', blockNavButtons, { capture: true });
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('mousedown', blockNavButtons, { capture: true });
+      window.removeEventListener('mouseup', blockNavButtons, { capture: true });
+      window.removeEventListener('auxclick', blockNavButtons, { capture: true });
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, []);
 
   useEffect(() => {
     const repeater = new DirectionalRepeater();
@@ -365,23 +405,41 @@ export default function App() {
     return () => window.clearTimeout(id);
   }, [modal, snap?.mode, snap?.activeInputDevice]);
 
-  // Global keyboard handler (faithfully implementing Keyboard snippet)
+  // Global keyboard handler (uses refs so snapshot ticks never churn listeners)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const eng = engineRef.current;
-      if (!eng || !snap) return;
+      const curSnap = snapRef.current;
+      const curModal = modalRef.current;
+      if (!eng || !curSnap) return;
       const k = e.key.toLowerCase();
+
+      const isEditable =
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement;
+
+      // Block browser back/forward hotkeys (BrowserBack, Alt+Left/Right, Backspace outside text fields)
+      if (
+        e.key === 'BrowserBack' ||
+        e.key === 'BrowserForward' ||
+        (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) ||
+        (e.key === 'Backspace' && !isEditable && curModal !== 'command')
+      ) {
+        e.preventDefault();
+        return;
+      }
 
       // Toggle Command Menu on backtick (`) when inside a run
       if (e.code === 'Backquote' || k === '`') {
-        if (snap.mode === 'menu') return;
+        if (curSnap.mode === 'menu') return;
         e.preventDefault();
-        if (modal === 'command') {
+        if (curModal === 'command') {
           setModal('none');
-          if (snap.mode === 'paused') eng.setMode('play');
+          if (curSnap.mode === 'paused') eng.setMode('play');
         } else {
           setModal('command');
-          if (snap.mode === 'play') eng.setMode('paused');
+          if (curSnap.mode === 'play') eng.setMode('paused');
         }
         return;
       }
@@ -391,8 +449,17 @@ export default function App() {
         e.preventDefault();
       }
 
+      // Prevent Enter from re-clicking a previously focused HUD button while playing
+      if (k === 'enter' && curSnap.mode === 'play' && curModal === 'none' && !curSnap.campfirePrompt) {
+        const activeEl = document.activeElement;
+        if (activeEl instanceof HTMLButtonElement) {
+          e.preventDefault();
+          activeEl.blur();
+        }
+      }
+
       // Campfire save confirmation keyboard controls
-      if (snap.campfirePrompt) {
+      if (curSnap.campfirePrompt) {
         if (k === 'escape') {
           e.preventDefault();
           eng.cancelCampfireSave();
@@ -406,64 +473,64 @@ export default function App() {
 
       // Close modal or toggle pause on Escape
       if (k === 'escape') {
-        if (modal !== 'none') {
+        if (curModal !== 'none') {
           setModal('none');
-          if (snap.mode === 'paused') eng.setMode('play');
-        } else if (snap.activeDialogue) {
+          if (curSnap.mode === 'paused') eng.setMode('play');
+        } else if (curSnap.activeDialogue) {
           eng.closeDialogue();
-        } else if (snap.mode === 'play') {
+        } else if (curSnap.mode === 'play') {
           setModal('settings');
           eng.setMode('paused');
         }
         return;
       }
 
-      if (snap.mode === 'menu' || snap.mode === 'gameOver' || snap.mode === 'victory') return;
-      if (modal === 'command') return;
+      if (curSnap.mode === 'menu' || curSnap.mode === 'gameOver' || curSnap.mode === 'victory') return;
+      if (curModal === 'command' || isEditable) return;
 
-      const B = snap.settings.bindings;
+      const B = curSnap.settings.bindings;
       if (k === B.inventory) {
-        if (modal === 'inventory') {
+        if (curModal === 'inventory') {
           setModal('none');
-          if (snap.mode === 'paused') eng.setMode('play');
+          if (curSnap.mode === 'paused') eng.setMode('play');
         } else {
           setModal('inventory');
-          if (snap.mode === 'play') eng.setMode('paused');
+          if (curSnap.mode === 'play') eng.setMode('paused');
         }
         return;
       }
       if (k === B.skills) {
-        if (modal === 'skills') {
+        if (curModal === 'skills') {
           setModal('none');
-          if (snap.mode === 'paused') eng.setMode('play');
+          if (curSnap.mode === 'paused') eng.setMode('play');
         } else {
           setModal('skills');
-          if (snap.mode === 'play') eng.setMode('paused');
+          if (curSnap.mode === 'play') eng.setMode('paused');
         }
         return;
       }
       if (k === B.quests) {
-        if (modal === 'quests') {
+        if (curModal === 'quests') {
           setModal('none');
-          if (snap.mode === 'paused') eng.setMode('play');
+          if (curSnap.mode === 'paused') eng.setMode('play');
         } else {
           setModal('quests');
-          if (snap.mode === 'play') eng.setMode('paused');
+          if (curSnap.mode === 'play') eng.setMode('paused');
         }
         return;
       }
       if (k === 'm') {
-        if (modal === 'map') {
+        if (curModal === 'map') {
           setModal('none');
-          if (snap.mode === 'paused') eng.setMode('play');
+          if (curSnap.mode === 'paused') eng.setMode('play');
         } else {
           setModal('map');
-          if (snap.mode === 'play') eng.setMode('paused');
+          if (curSnap.mode === 'play') eng.setMode('paused');
         }
         return;
       }
 
-      if (modal === 'none' && snap.mode === 'play') {
+      if (curModal === 'none' && curSnap.mode === 'play') {
         if (k === 'c') {
           eng.cycleCompanionMode();
           return;
@@ -474,7 +541,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [snap, modal]);
+  }, []);
 
   const openModal = (target: ActiveModal) => {
     clearAllTooltips();
@@ -497,6 +564,9 @@ export default function App() {
   const closeModal = () => {
     clearAllTooltips();
     setModal('none');
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     if (engineRef.current && snap?.mode === 'paused') {
       engineRef.current.setMode('play');
     }
@@ -770,12 +840,30 @@ export default function App() {
             engineRef.current?.rumbleUi('interact');
           }}
           onClose={closeModal}
+          onOpenEncyclopedia={() => {
+            engineRef.current?.playMenuClick();
+            setModal('encyclopedia');
+          }}
           onSkipFloor={() => {
             setModal('none');
             engineRef.current?.devSkipFloor();
           }}
           onToggleGodMode={() => engineRef.current?.devToggleGodMode()}
           onLevelUp={() => engineRef.current?.devLevelUp()}
+        />
+      )}
+
+      {snap && modal === 'encyclopedia' && (
+        <ItemEncyclopediaModal
+          floor={snap.floor}
+          inventoryCount={snap.inventory.length}
+          inventoryMax={INV_MAX}
+          onClose={closeModal}
+          onBackToCommand={() => {
+            engineRef.current?.playMenuClick();
+            setModal('command');
+          }}
+          onAddItem={(item) => engineRef.current?.giveEncyclopediaItem(item) ?? false}
         />
       )}
 

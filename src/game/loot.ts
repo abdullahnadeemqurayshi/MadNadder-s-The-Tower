@@ -25,6 +25,7 @@ import type {
   ShopItem,
   SocketKind,
   StatBlock,
+  TranscendentWeaponId,
   WeaponSocket,
   WeaponType,
 } from './types';
@@ -83,6 +84,7 @@ const PREFIXES: Record<Rarity, string[]> = {
   legendary: ['Crownbreaker', 'Solstice', 'Archon’s', 'Nightfall', 'Eternal'],
   mythic: ['Astral', 'Seraphic', 'Voidforged', 'Primordial', 'Godslayer'],
   boss: ['Sovereign’s', 'Cataclysm', 'Warden-Forged', 'Sanctum'],
+  transcendent: ['Transcendent'],
 };
 
 interface SlotBaseSpec {
@@ -191,7 +193,16 @@ function pick<T>(arr: T[]): T {
 
 export function createElementalSocket(element: ElementType, rarity: Rarity): WeaponSocket {
   const meta = ELEMENT_META[element];
-  const bonus = rarity === 'boss' ? 10 : rarity === 'mythic' ? 8 : rarity === 'legendary' ? 6 : 3;
+  const bonus =
+    rarity === 'transcendent'
+      ? 14
+      : rarity === 'boss'
+      ? 10
+      : rarity === 'mythic'
+      ? 8
+      : rarity === 'legendary'
+      ? 6
+      : 3;
   return {
     slotIndex: 0,
     kind: 'elemental',
@@ -205,7 +216,18 @@ export function createElementalSocket(element: ElementType, rarity: Rarity): Wea
 }
 
 export function createPassiveSocket(rarity: Rarity): WeaponSocket {
-  const mult = rarity === 'boss' ? 2.4 : rarity === 'mythic' ? 1.9 : rarity === 'legendary' ? 1.5 : rarity === 'epic' ? 1.25 : 1;
+  const mult =
+    rarity === 'transcendent'
+      ? 2.8
+      : rarity === 'boss'
+      ? 2.4
+      : rarity === 'mythic'
+      ? 1.9
+      : rarity === 'legendary'
+      ? 1.5
+      : rarity === 'epic'
+      ? 1.25
+      : 1;
   const presets: { label: string; desc: string; color: string; stats: StatBlock }[] = [
     { label: 'Vitality Core', desc: `+${Math.round(24 * mult)} Max HP · +${Math.round(3 * mult)} Armor`, color: '#e05a6d', stats: { maxHp: Math.round(24 * mult), armor: Math.round(3 * mult) } },
     { label: 'Precision Rune', desc: `+${Math.round(4 * mult)}% Crit · +${Math.round(6 * mult)}% Atk Spd`, color: '#f2b84b', stats: { critChance: Number((0.04 * mult).toFixed(2)), attackSpeed: Number((0.06 * mult).toFixed(2)) } },
@@ -225,7 +247,16 @@ export function createPassiveSocket(rarity: Rarity): WeaponSocket {
 }
 
 export function createAbilitySocket(rarity: Rarity): WeaponSocket {
-  const mult = rarity === 'boss' ? 1.8 : rarity === 'mythic' ? 1.5 : rarity === 'legendary' ? 1.25 : 1;
+  const mult =
+    rarity === 'transcendent'
+      ? 2.1
+      : rarity === 'boss'
+      ? 1.8
+      : rarity === 'mythic'
+      ? 1.5
+      : rarity === 'legendary'
+      ? 1.25
+      : 1;
   const presets: { label: string; desc: string; color: string; dmg?: number; cost?: number; cd?: number }[] = [
     { label: 'Echo Prism', desc: `+${Math.round(14 * mult)}% Ability DMG`, color: '#c47dff', dmg: Number((0.14 * mult).toFixed(2)) },
     { label: 'Frugal Glyph', desc: `-${Math.min(35, Math.round(14 * mult))}% Energy Cost`, color: '#69caff', cost: -Math.min(0.35, Number((0.14 * mult).toFixed(2))) },
@@ -247,18 +278,23 @@ export function createAbilitySocket(rarity: Rarity): WeaponSocket {
 }
 
 export function createAscendedSocket(rarity: Rarity): WeaponSocket {
+  const isTrans = rarity === 'transcendent';
   const isBoss = rarity === 'boss';
   return {
     slotIndex: 3,
     kind: 'ascended',
     filled: true,
-    label: isBoss ? 'Boss Resonance' : 'Mythic Crest',
-    effectDesc: isBoss
+    label: isTrans ? 'Transcendent Core' : isBoss ? 'Boss Resonance' : 'Mythic Crest',
+    effectDesc: isTrans
+      ? '+25% Ability DMG · +8% Crit · +6% Lifesteal · +50 HP'
+      : isBoss
       ? '+18% Ability DMG · +6% Crit · +4% Lifesteal'
       : '+12% Ability DMG · +4% Crit · +20 HP',
-    color: isBoss ? '#ff8c2b' : '#ff5fa2',
-    abilityDmgMult: isBoss ? 0.18 : 0.12,
-    statBonus: isBoss
+    color: isTrans ? '#d89bff' : isBoss ? '#ff8c2b' : '#ff5fa2',
+    abilityDmgMult: isTrans ? 0.25 : isBoss ? 0.18 : 0.12,
+    statBonus: isTrans
+      ? { critChance: 0.08, lifesteal: 0.06, maxHp: 50 }
+      : isBoss
       ? { critChance: 0.06, lifesteal: 0.04, maxHp: 35 }
       : { critChance: 0.04, maxHp: 20 },
   };
@@ -272,7 +308,7 @@ export function rollWeaponSockets(rarity: Rarity): { sockets: WeaponSocket[]; ma
   else if (rarity === 'epic') maxSockets = Math.random() < 0.65 ? 3 : 2;
   else if (rarity === 'legendary') maxSockets = 3;
   else if (rarity === 'mythic') maxSockets = Math.random() < 0.7 ? 4 : 3;
-  else if (rarity === 'boss') maxSockets = 4;
+  else if (rarity === 'boss' || rarity === 'transcendent') maxSockets = 4;
 
   const sockets: WeaponSocket[] = [];
   for (let i = 0; i < maxSockets; i++) {
@@ -335,7 +371,7 @@ export function rollRarity(floor: number, difficulty: DifficultyId, guaranteedMi
   else if (r < 0.36) rarity = 'rare';
   else if (r < 0.67) rarity = 'uncommon';
 
-  if (guaranteedMin && guaranteedMin !== 'boss') {
+  if (guaranteedMin && guaranteedMin !== 'boss' && guaranteedMin !== 'transcendent') {
     const order: Rarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
     if (order.indexOf(rarity) < order.indexOf(guaranteedMin)) {
       rarity = guaranteedMin;
@@ -346,6 +382,7 @@ export function rollRarity(floor: number, difficulty: DifficultyId, guaranteedMi
 
 function rollCondition(rarity: Rarity): GearCondition {
   const r = Math.random();
+  if (rarity === 'transcendent') return 'pristine';
   if (rarity === 'boss') return r < 0.7 ? 'pristine' : 'masterwork';
   if (rarity === 'mythic') return r < 0.45 ? 'pristine' : r < 0.85 ? 'masterwork' : 'tempered';
   if (rarity === 'legendary') return r < 0.25 ? 'pristine' : r < 0.6 ? 'masterwork' : r < 0.85 ? 'tough' : 'tempered';
@@ -891,10 +928,17 @@ export function getWeaponSocketModifiers(weapon?: Item): {
   abilityCdMult: number;
 } {
   let element: ElementType | null = null;
-  let abilityDmgMult = 1;
+  let abilityDmgMult = 1 + (weapon?.skillDamageBonus ?? 0);
   let abilityCostMult = 1;
   let abilityCdMult = 1;
-  if (!weapon?.sockets) return { element, abilityDmgMult, abilityCostMult, abilityCdMult };
+  if (!weapon?.sockets) {
+    return {
+      element,
+      abilityDmgMult: Number(abilityDmgMult.toFixed(2)),
+      abilityCostMult,
+      abilityCdMult,
+    };
+  }
   for (const s of weapon.sockets) {
     if (!s.filled) continue;
     if (s.slotIndex === 0 && s.element) element = s.element;
@@ -908,6 +952,439 @@ export function getWeaponSocketModifiers(weapon?: Item): {
     abilityCostMult: Math.max(0.5, Number(abilityCostMult.toFixed(2))),
     abilityCdMult: Math.max(0.55, Number(abilityCdMult.toFixed(2))),
   };
+}
+
+export interface TranscendentWeaponSpec {
+  id: TranscendentWeaponId;
+  name: string;
+  weaponType: WeaponType;
+  weaponClassLabel: string;
+  spriteKey: string;
+  element: ElementType;
+  stats: StatBlock;
+  flavor: string;
+  traits: string[];
+  attackRangeBonus: number;
+  armorPierce?: number;
+  stunChance?: number;
+  bleedChance?: number;
+  cleave: boolean;
+  skillDamageBonus?: number;
+  executeCritThreshold?: number;
+  knockbackBonus?: number;
+  value: number;
+}
+
+export const TRANSCENDENT_WEAPONS: TranscendentWeaponSpec[] = [
+  {
+    id: 'zaori_demiurge_blade',
+    name: "Zaori's Demiurge Blade",
+    weaponType: 'zweihander',
+    weaponClassLabel: 'Greatsword',
+    spriteKey: 'item_zaori_demiurge',
+    element: 'void',
+    stats: {
+      damage: 58,
+      spellPower: 38,
+      maxHp: 110,
+      maxMana: 65,
+      critChance: 0.14,
+      cdr: 0.12,
+    },
+    flavor: 'Forged beyond the Spire’s eclipse. Every art cast through its blackened edge erupts in violet sovereign aura.',
+    traits: [
+      'Transcendent · Greatsword',
+      'Two-Handed · Reach +22',
+      'Demiurge Aura: All skills +55% DMG',
+      'Void-Wreathed: Black & Violet Skill VFX',
+    ],
+    attackRangeBonus: 22,
+    armorPierce: 0.25,
+    cleave: true,
+    skillDamageBonus: 0.55,
+    value: 950,
+  },
+  {
+    id: 'khan_warhammer',
+    name: "Khan's Warhammer",
+    weaponType: 'halberd',
+    weaponClassLabel: 'Polearm',
+    spriteKey: 'item_khan_warhammer',
+    element: 'fire',
+    stats: {
+      damage: 66,
+      maxHp: 140,
+      armor: 14,
+      critChance: 0.16,
+      attackSpeed: -0.06,
+    },
+    flavor: 'A warlord’s pole-hafted dreadhammer. Wounded foes below a quarter of life never survive the next swing.',
+    traits: [
+      'Transcendent · Polearm',
+      'Two-Handed · Reach +26',
+      'Merciless: Guaranteed Crit vs <25% HP',
+      'Bloodreaper: Visceral Blood Splatter VFX',
+    ],
+    attackRangeBonus: 26,
+    armorPierce: 0.35,
+    stunChance: 0.22,
+    cleave: true,
+    executeCritThreshold: 0.25,
+    value: 950,
+  },
+  {
+    id: 'club_and_spades',
+    name: 'Club and Spades',
+    weaponType: 'mace',
+    weaponClassLabel: 'Mace',
+    spriteKey: 'item_club_and_spades',
+    element: 'lightning',
+    stats: {
+      damage: 62,
+      maxHp: 130,
+      armor: 12,
+      critChance: 0.12,
+      attackSpeed: -0.04,
+    },
+    flavor: 'A colossal spiked greatclub humming with storm arcs. Every third blow caves in guard and sends foes flying.',
+    traits: [
+      'Transcendent · Mace',
+      'Heavy Spiked Club · Heavy Knockback',
+      'Tempest Spikes: Lightning Strike VFX',
+      '3rd Strike Bash: 2.0× DMG + Stun Shockwave',
+    ],
+    attackRangeBonus: 18,
+    armorPierce: 0.3,
+    stunChance: 0.28,
+    cleave: true,
+    knockbackBonus: 34,
+    value: 950,
+  },
+  {
+    id: 'washing_pole',
+    name: 'Washing Pole',
+    weaponType: 'zweihander',
+    weaponClassLabel: 'Greatsword',
+    spriteKey: 'item_washing_pole',
+    element: 'frost',
+    stats: {
+      damage: 46,
+      attackSpeed: 0.6,
+      dodge: 0.12,
+      critChance: 0.18,
+      moveSpeed: 18,
+      maxHp: 75,
+    },
+    flavor: 'An impossibly long river-tempered odachi that sweeps like a breaking tide and flows past incoming steel.',
+    traits: [
+      'Transcendent · Greatsword',
+      'Two-Handed · Reach +30',
+      'Tidal Edge: Water & Wave Slash VFX',
+      'Rapid Current: +60% Atk Spd · +12% Dodge',
+    ],
+    attackRangeBonus: 30,
+    bleedChance: 0.24,
+    cleave: true,
+    value: 950,
+  },
+];
+
+export function createTranscendentWeapon(id: TranscendentWeaponId, level = 10): Item {
+  const spec = TRANSCENDENT_WEAPONS.find((w) => w.id === id) ?? TRANSCENDENT_WEAPONS[0];
+  const sockets: WeaponSocket[] = [
+    createElementalSocket(spec.element, 'transcendent'),
+    {
+      slotIndex: 1,
+      kind: 'passive',
+      filled: true,
+      label: spec.id === 'washing_pole' ? 'Tideflow Grace' : spec.id === 'khan_warhammer' ? 'Warlord Vitality' : spec.id === 'club_and_spades' ? 'Stormheart Core' : 'Demiurge Conduit',
+      effectDesc:
+        spec.id === 'washing_pole'
+          ? '+6% Dodge · +10% Atk Spd · +12 Move Spd'
+          : spec.id === 'khan_warhammer'
+          ? '+65 Max HP · +8 Armor · +5% Crit'
+          : spec.id === 'club_and_spades'
+          ? '+60 Max HP · +6 Armor · +10% Stun'
+          : '+45 Max Energy · +5 Regen/s · +6% Crit',
+      color: spec.id === 'washing_pole' ? '#5ae2ff' : spec.id === 'khan_warhammer' ? '#ff4265' : spec.id === 'club_and_spades' ? '#ffe052' : '#c45cff',
+      statBonus:
+        spec.id === 'washing_pole'
+          ? { dodge: 0.06, attackSpeed: 0.1, moveSpeed: 12 }
+          : spec.id === 'khan_warhammer'
+          ? { maxHp: 65, armor: 8, critChance: 0.05 }
+          : spec.id === 'club_and_spades'
+          ? { maxHp: 60, armor: 6 }
+          : { maxMana: 45, manaRegen: 5, critChance: 0.06 },
+    },
+    {
+      slotIndex: 2,
+      kind: 'ability',
+      filled: true,
+      label: spec.id === 'zaori_demiurge_blade' ? 'Sovereign Prism' : 'Echo Prism',
+      effectDesc: spec.id === 'zaori_demiurge_blade' ? '+28% Ability DMG · -18% Cost' : '+22% Ability DMG · -14% CD',
+      color: spec.id === 'zaori_demiurge_blade' ? '#d89bff' : '#c47dff',
+      abilityDmgMult: spec.id === 'zaori_demiurge_blade' ? 0.28 : 0.22,
+      abilityCostMult: spec.id === 'zaori_demiurge_blade' ? -0.18 : undefined,
+      abilityCdMult: spec.id === 'zaori_demiurge_blade' ? undefined : -0.14,
+    },
+    createAscendedSocket('transcendent'),
+  ];
+
+  return {
+    id: uid('tr'),
+    name: spec.name,
+    slot: 'weapon',
+    rarity: 'transcendent',
+    level,
+    upgradeLevel: 0,
+    spriteKey: spec.spriteKey,
+    stats: { ...spec.stats },
+    value: spec.value,
+    classAffinity: 'warrior',
+    flavor: spec.flavor,
+    sockets,
+    maxSockets: 4,
+    weaponType: spec.weaponType,
+    gearClass: 'twohanded',
+    condition: 'pristine',
+    traits: [...spec.traits],
+    attackRangeBonus: spec.attackRangeBonus,
+    armorPierce: spec.armorPierce,
+    stunChance: spec.stunChance,
+    bleedChance: spec.bleedChance,
+    cleave: spec.cleave,
+    transcendentId: spec.id,
+    skillDamageBonus: spec.skillDamageBonus,
+    executeCritThreshold: spec.executeCritThreshold,
+    knockbackBonus: spec.knockbackBonus,
+  };
+}
+
+export interface WeaponEncyclopediaEntry {
+  id: string;
+  name: string;
+  spriteKey: string;
+  weaponType: WeaponType | 'shield' | 'grimoire';
+  treeId: WeaponTreeId;
+  treeLabel: string;
+  slot: 'weapon' | 'offhand';
+  isTranscendent: boolean;
+  transcendentId?: TranscendentWeaponId;
+  gearClass?: GearClass;
+  traits: string[];
+  previewItem: Item;
+}
+
+export function getWeaponEncyclopediaEntries(floor = 1): WeaponEncyclopediaEntry[] {
+  const entries: WeaponEncyclopediaEntry[] = [];
+
+  for (const tw of TRANSCENDENT_WEAPONS) {
+    const preview = createTranscendentWeapon(tw.id, Math.max(10, floor));
+    entries.push({
+      id: `trans:${tw.id}`,
+      name: tw.name,
+      spriteKey: tw.spriteKey,
+      weaponType: tw.weaponType,
+      treeId: getWeaponTreeId(preview),
+      treeLabel: WEAPON_TREES[getWeaponTreeId(preview)]?.shortName ?? tw.weaponClassLabel,
+      slot: 'weapon',
+      isTranscendent: true,
+      transcendentId: tw.id,
+      gearClass: 'twohanded',
+      traits: [...tw.traits],
+      previewItem: preview,
+    });
+  }
+
+  SLOT_BASES.weapon.forEach((base, idx) => {
+    const treeId = getWeaponTreeId({
+      weaponType: base.weaponType,
+      spriteKey: base.spriteKey,
+    } as Item);
+    const preview = createStandardEncyclopediaWeapon(base, 'rare', floor);
+    entries.push({
+      id: `base:weapon:${idx}`,
+      name: base.name,
+      spriteKey: base.spriteKey,
+      weaponType: base.weaponType ?? 'sword',
+      treeId,
+      treeLabel: WEAPON_TREES[treeId]?.shortName ?? 'Weapon',
+      slot: 'weapon',
+      isTranscendent: false,
+      gearClass: base.gearClass,
+      traits: base.traits ? [...base.traits] : [],
+      previewItem: preview,
+    });
+  });
+
+  SLOT_BASES.offhand.forEach((base, idx) => {
+    const treeId = getWeaponTreeId({
+      weaponType: base.weaponType,
+      spriteKey: base.spriteKey,
+    } as Item);
+    const preview = createStandardEncyclopediaWeapon(base, 'rare', floor, 'offhand');
+    entries.push({
+      id: `base:offhand:${idx}`,
+      name: base.name,
+      spriteKey: base.spriteKey,
+      weaponType: base.weaponType ?? 'shield',
+      treeId,
+      treeLabel: WEAPON_TREES[treeId]?.shortName ?? 'Off-Hand',
+      slot: 'offhand',
+      isTranscendent: false,
+      gearClass: base.gearClass,
+      traits: base.traits ? [...base.traits] : [],
+      previewItem: preview,
+    });
+  });
+
+  return entries;
+}
+
+function createStandardEncyclopediaWeapon(
+  base: SlotBaseSpec,
+  rarity: Rarity,
+  floor: number,
+  slot: EquipSlot = 'weapon'
+): Item {
+  const safeRarity: Rarity = rarity === 'transcendent' ? 'boss' : rarity;
+  const mult = RARITY_META[safeRarity].mult;
+  const scale = (1 + (Math.max(1, floor) - 1) * 0.22) * mult;
+  const stats: StatBlock = {};
+
+  if (slot === 'weapon') {
+    switch (base.weaponType) {
+      case 'staff':
+        stats.spellPower = Math.max(2, Math.round((base.gearClass === 'twohanded' ? 8.2 : 6.4) * scale));
+        stats.damage = Math.max(2, Math.round(3.6 * scale));
+        stats.maxMana = Math.round((base.gearClass === 'twohanded' ? 18 : 11) * scale);
+        break;
+      case 'wand':
+        stats.spellPower = Math.max(2, Math.round(5.8 * scale));
+        stats.damage = Math.max(2, Math.round(3.2 * scale));
+        stats.attackSpeed = Number(Math.min(0.45, 0.1 + 0.04 * mult).toFixed(2));
+        stats.maxMana = Math.round(12 * scale);
+        break;
+      case 'bow':
+        stats.damage = Math.max(3, Math.round((base.gearClass === 'twohanded' ? 8.4 : 6.5) * scale));
+        stats.critChance = Number(Math.min(0.32, 0.04 + 0.022 * mult).toFixed(2));
+        stats.attackSpeed = base.gearClass === 'twohanded' ? 0.02 : Number(Math.min(0.4, 0.08 + 0.04 * mult).toFixed(2));
+        break;
+      case 'crossbow':
+        stats.damage = Math.max(5, Math.round(9.8 * scale));
+        stats.critChance = Number(Math.min(0.3, 0.05 + 0.02 * mult).toFixed(2));
+        stats.attackSpeed = -0.06;
+        break;
+      case 'dagger':
+        stats.damage = Math.max(2, Math.round(5.4 * scale));
+        stats.critChance = Number(Math.min(0.35, 0.05 + 0.025 * mult).toFixed(2));
+        stats.attackSpeed = Number(Math.min(0.6, 0.1 + 0.06 * mult).toFixed(2));
+        break;
+      case 'sabre':
+        stats.damage = Math.max(3, Math.round(6.1 * scale));
+        stats.critChance = Number(Math.min(0.32, 0.04 + 0.02 * mult).toFixed(2));
+        stats.attackSpeed = Number(Math.min(0.5, 0.08 + 0.04 * mult).toFixed(2));
+        break;
+      case 'falchion':
+        stats.damage = Math.max(3, Math.round(7.4 * scale));
+        stats.maxHp = Math.round(7 * scale);
+        break;
+      case 'zweihander':
+        stats.damage = Math.max(6, Math.round(11.4 * scale));
+        stats.maxHp = Math.round(16 * scale);
+        stats.attackSpeed = -0.14;
+        break;
+      case 'halberd':
+        stats.damage = Math.max(5, Math.round(9.8 * scale));
+        stats.armor = Math.max(1, Math.round(1.6 * scale));
+        stats.attackSpeed = -0.1;
+        break;
+      case 'spear':
+        stats.damage = Math.max(4, Math.round(8.6 * scale));
+        stats.critChance = Number(Math.min(0.28, 0.03 + 0.02 * mult).toFixed(2));
+        stats.attackSpeed = -0.04;
+        break;
+      case 'mace':
+        stats.damage = Math.max(4, Math.round(7.9 * scale));
+        stats.maxHp = Math.round(12 * scale);
+        stats.attackSpeed = -0.08;
+        break;
+      case 'shield':
+        stats.damage = Math.max(3, Math.round(5.6 * scale));
+        stats.armor = Math.max(2, Math.round(3.6 * scale));
+        stats.maxHp = Math.round(16 * scale);
+        break;
+      default:
+        stats.damage = Math.max(3, Math.round(6.8 * scale));
+        stats.maxHp = Math.round(8 * scale);
+        break;
+    }
+  } else if (base.weaponType === 'shield') {
+    const heavyBonus = base.gearClass === 'heavy' ? 1.45 : base.gearClass === 'medium' ? 1.15 : 0.85;
+    stats.armor = Math.max(2, Math.round(4.2 * scale * heavyBonus));
+    stats.maxHp = Math.round(18 * scale * heavyBonus);
+    if (base.gearClass === 'heavy') {
+      stats.damage = Math.max(3, Math.round(5.4 * scale));
+      stats.attackSpeed = -0.06;
+    } else if (base.isLightShield) {
+      stats.damage = Math.max(1, Math.round(2.4 * scale));
+      stats.moveSpeed = Math.round(4 * mult);
+    }
+  } else if (base.weaponType === 'grimoire') {
+    stats.spellPower = Math.max(2, Math.round(5.5 * scale));
+    stats.manaRegen = Math.max(1, Math.round(1.6 * mult));
+    stats.maxMana = Math.round(12 * scale);
+  } else if (base.isSword) {
+    stats.damage = Math.max(2, Math.round(4.2 * scale));
+    stats.critChance = Number(Math.min(0.24, 0.03 * mult).toFixed(2));
+    stats.attackSpeed = Number(Math.min(0.28, 0.05 * mult).toFixed(2));
+  } else {
+    stats.critChance = Number(Math.min(0.24, 0.03 * mult).toFixed(2));
+    stats.dodge = Number(Math.min(0.22, 0.03 * mult).toFixed(2));
+  }
+
+  const rolled = slot === 'weapon' ? rollWeaponSockets(safeRarity) : { sockets: undefined, maxSockets: undefined };
+  return {
+    id: uid('enc'),
+    name: `${RARITY_META[safeRarity].label} ${base.name}`,
+    slot,
+    rarity: safeRarity,
+    level: Math.max(1, floor),
+    upgradeLevel: 0,
+    spriteKey: base.spriteKey,
+    stats,
+    value: Math.round((18 + floor * 10) * mult),
+    classAffinity: base.affinity,
+    flavor: 'Summoned from the Spire’s Item Encyclopedia.',
+    sockets: rolled.sockets,
+    maxSockets: rolled.maxSockets,
+    weaponType: base.weaponType,
+    gearClass: base.gearClass,
+    condition: rollCondition(safeRarity),
+    traits: base.traits ? [...base.traits] : undefined,
+    attackRangeBonus: base.attackRangeBonus,
+    armorPierce: base.armorPierce,
+    stunChance: base.stunChance,
+    cleave: base.cleave,
+    bleedChance: base.bleedChance,
+    isLightShield: base.isLightShield,
+    isSword: base.isSword,
+  };
+}
+
+export function createEncyclopediaWeapon(entryId: string, rarity: Rarity, floor: number): Item | null {
+  if (entryId.startsWith('trans:')) {
+    const id = entryId.slice(6) as TranscendentWeaponId;
+    return createTranscendentWeapon(id, Math.max(10, floor));
+  }
+  const parts = entryId.split(':');
+  if (parts[0] === 'base') {
+    const slot = parts[1] as 'weapon' | 'offhand';
+    const idx = parseInt(parts[2], 10);
+    const base = SLOT_BASES[slot]?.[idx];
+    if (base) return createStandardEncyclopediaWeapon(base, rarity, floor, slot);
+  }
+  return null;
 }
 
 function addStatBlock(target: ComputedStats, src?: StatBlock, mult = 1): void {

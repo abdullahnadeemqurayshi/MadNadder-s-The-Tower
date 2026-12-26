@@ -29,7 +29,12 @@ export interface WeaponMasteryState {
 }
 export type DifficultyId = 'apprentice' | 'warden' | 'torment';
 export type GameMode = 'menu' | 'loading' | 'play' | 'floorClear' | 'paused' | 'victory' | 'gameOver';
-export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic' | 'boss';
+export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic' | 'boss' | 'transcendent';
+export type TranscendentWeaponId =
+  | 'zaori_demiurge_blade'
+  | 'khan_warhammer'
+  | 'club_and_spades'
+  | 'washing_pole';
 export type EquipSlot = 'weapon' | 'offhand' | 'armor' | 'helmet' | 'boots' | 'ring' | 'amulet';
 
 export type ElementType = 'fire' | 'frost' | 'lightning' | 'venom' | 'void';
@@ -138,6 +143,10 @@ export interface Item {
   bleedChance?: number; // 0..0.5
   isLightShield?: boolean;
   isSword?: boolean;
+  transcendentId?: TranscendentWeaponId;
+  skillDamageBonus?: number; // e.g. 0.55 => +55% damage to all skills
+  executeCritThreshold?: number; // e.g. 0.25 => guaranteed crit below 25% HP
+  knockbackBonus?: number; // extra knockback px on hit
 }
 
 export interface AbilityDef {
@@ -432,13 +441,37 @@ export interface Enemy {
   homeX: number;
   homeY: number;
   specialTimer: number;
+  bossSkillIndex?: number;
+  bossCastName?: string;
   telegraph?: {
-    type: 'slam' | 'volley' | 'charge' | 'nova';
+    type: 'slam' | 'volley' | 'charge' | 'nova' | 'cleave' | 'beam' | 'doom_ring' | 'blink';
     x: number;
     y: number;
     radius: number;
     timer: number;
     duration: number;
+    angle?: number;
+    tx?: number;
+    ty?: number;
+  };
+  extraTelegraphs?: Array<{
+    kind: 'meteor' | 'slam' | 'doom_ring';
+    x: number;
+    y: number;
+    radius: number;
+    timer: number;
+    duration: number;
+    color: string;
+    damageMult?: number;
+  }>;
+  bossAction?: {
+    kind: 'whirlwind' | 'charge' | 'beam';
+    timer: number;
+    duration: number;
+    angle: number;
+    tx: number;
+    ty: number;
+    tickTimer: number;
   };
   aimGlint?: {
     tx: number;
@@ -671,7 +704,7 @@ export interface HudSnapshot {
   quests: Quest[];
   shopItems: ShopItem[];
   shopRerollCost: number;
-  activeBoss: { name: string; hp: number; maxHp: number; isMiniBoss: boolean; phase: number } | null;
+  activeBoss: { name: string; hp: number; maxHp: number; isMiniBoss: boolean; phase: number; activeSkill?: string } | null;
   activeDialogue: ActiveDialogue | null;
   cameraFollow: boolean;
   zoom: number;

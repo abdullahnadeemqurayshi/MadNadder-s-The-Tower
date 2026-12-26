@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpCircle, Delete, Keyboard, ShieldCheck, Sparkles, Terminal, X } from 'lucide-react';
+import { ArrowUpCircle, BookOpen, Delete, Keyboard, ShieldCheck, Sparkles, Terminal, X } from 'lucide-react';
 import { subscribeGamepad } from '../game/gamepad';
 import {
   activateGamepadFocus,
@@ -18,6 +18,7 @@ interface CommandMenuProps {
   activeInputDevice?: 'kbm' | 'gamepad';
   onFeedback?: () => void;
   onClose: () => void;
+  onOpenEncyclopedia: () => void;
   onSkipFloor: () => void;
   onToggleGodMode: () => void;
   onLevelUp: () => void;
@@ -39,6 +40,7 @@ export function CommandMenu({
   activeInputDevice = 'kbm',
   onFeedback,
   onClose,
+  onOpenEncyclopedia,
   onSkipFloor,
   onToggleGodMode,
   onLevelUp,
@@ -86,6 +88,16 @@ export function CommandMenu({
     if (clean === 'dev:nads') {
       setUnlocked(true);
       setErrorMsg(null);
+      return true;
+    }
+    if (
+      clean === 'encyclopedia' ||
+      clean === 'items' ||
+      clean === 'weapons' ||
+      clean === 'codex'
+    ) {
+      setErrorMsg(null);
+      onOpenEncyclopedia();
       return true;
     }
     setErrorMsg('Unknown command.');
@@ -238,6 +250,21 @@ export function CommandMenu({
               <div className="font-mono-tab text-[10px] text-[#ff7373]">{errorMsg}</div>
             )}
           </form>
+
+          <button
+            type="button"
+            data-cmd-action="1"
+            onClick={onOpenEncyclopedia}
+            className="w-full flex items-center justify-between px-3.5 py-2.5 bg-[#1b122b] border border-[#7f46b8] hover:border-[#d89bff] text-left cursor-pointer transition-colors"
+          >
+            <span className="flex items-center gap-2.5 text-xs font-semibold text-[#f3e4ff]">
+              <BookOpen className="w-4 h-4 text-[#d89bff]" />
+              Item Encyclopedia
+            </span>
+            <span className="font-mono-tab text-[10px] text-[#c7a1e8]">
+              Browse &amp; add all weapons
+            </span>
+          </button>
 
           {unlocked && (
             <div className="space-y-2 pt-2 border-t border-[#2c2642]">

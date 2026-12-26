@@ -1785,6 +1785,83 @@ export function initSprites(): void {
     'kdddddk..kdddddk',
     '.kkkkk....kkkkk.',
   ], { k: INK, s: '#7d8ca3', w: '#dae4f5', d: '#424c5e', g: '#e6b84d' });
+
+  // Patch 0.06a: Transcendent Tier Weapon Sprites
+  bake('item_zaori_demiurge', [
+    '.............ppk',
+    '............pbbp',
+    '...........pvvbp',
+    '..........pbvbp.',
+    '.........pbvbp..',
+    '........pbvbp...',
+    '.......pbvbp....',
+    '......pbvbp.....',
+    '.....pbvbp......',
+    '..pppbvvppp.....',
+    '.pvggvvggvp.....',
+    '..ppkddkpp......',
+    '..kddk..........',
+    '.kdvdk..........',
+    'pvvp............',
+    '.pp.............',
+  ], { k: INK, p: '#c25cff', b: '#160d24', v: '#5e1f8c', g: '#f2e0ff', d: '#2a183b' });
+
+  bake('item_khan_warhammer', [
+    '.......kkrrrkk..',
+    '......kssssssrk.',
+    '.....kswwrrrssk.',
+    '......ksskksssk.',
+    '.......krdkkkk..',
+    '......kdk.krrk..',
+    '.....kdk...kk...',
+    '....kdk.........',
+    '...kdk..........',
+    '..kdk...........',
+    '.kdk............',
+    'kgdk............',
+    'kkk.............',
+    '................',
+    '................',
+    '................',
+  ], { k: INK, s: '#8f99ab', w: '#dce4f2', r: '#d92647', g: '#e6a84c', d: '#522f24' });
+
+  bake('item_club_and_spades', [
+    '.........ceke...',
+    '.......kekbbke..',
+    '......kbsbbbbek.',
+    '.....ke bsbssbek'.replace(/ /g, ''),
+    '.....kbbbsbbbke.',
+    '......kssbbssk..',
+    '......kggksek...',
+    '.....kdk..ke....',
+    '....kdk.........',
+    '...kdk..........',
+    '..kdk...........',
+    '.kgdk...........',
+    'kggk............',
+    'kkk.............',
+    '................',
+    '................',
+  ], { k: INK, b: '#2b2f3d', s: '#c4d2e8', c: '#fff58a', e: '#5ecbff', g: '#d9a441', d: '#4f311d' });
+
+  bake('item_washing_pole', [
+    '...............c',
+    '..............wc',
+    '.............wsc',
+    '............wsb.',
+    '...........wsb..',
+    '..........wsb...',
+    '.........wsb....',
+    '........wsb.....',
+    '.......wsb......',
+    '......wsb.......',
+    '.....kggk.......',
+    '....kddk........',
+    '...kddk.........',
+    '..kddk..........',
+    '.kgdk...........',
+    '.kkk............',
+  ], { k: INK, c: '#72f0ff', w: '#f0fdff', s: '#9ed8f5', b: '#2b5f8c', g: '#d9b86c', d: '#23364a' });
 }
 
 export function getSprite(key: string): HTMLCanvasElement | undefined {

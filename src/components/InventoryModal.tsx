@@ -2,12 +2,17 @@ import { useState } from 'react';
 import { ArrowUp, Sparkles, Trash2, X } from 'lucide-react';
 import { ELEMENT_META, INV_MAX, RARITY_META, STAT_ALLOC_KEYS, STAT_ALLOC_META } from '../game/constants';
 import {
+  CONDITION_META,
   canEquipInSlot as canEquipGearSlot,
+  formatStatEntries,
+  GEAR_CLASS_META,
   getSocketImbueCost,
   getUpgradeCost,
+  getWeaponAffinity,
   isHeavyShield,
+  isRangedWeapon,
 } from '../game/loot';
-import type { ElementType, EquipSlot, HudSnapshot, Item, StatAllocKey } from '../game/types';
+import type { ElementType, EquipSlot, HudSnapshot, Item, StatAllocKey, StatBlock } from '../game/types';
 import { CharacterPreview } from './CharacterPreview';
 import { PixelSprite } from './PixelSprite';
 import { ItemTooltipContent, TooltipShell, useHoverTooltip } from './Tooltip';
@@ -129,7 +134,7 @@ export function InventoryModal({
               Inventory &amp; Equipped Gear
             </h2>
             <p className="text-[11px] text-[#c7c0d8] mt-0.5 font-mono-tab">
-              Gold: <span className="text-[#ffd262] font-bold">{snap.gold}g</span> · Backpack: {snap.inventory.length}/{INV_MAX} · Left-click instant equip/swap/unequip · Drag to arrange
+              Gold: <span className="text-[#ffd262] font-bold">{snap.gold}g</span> · Backpack: {snap.inventory.length}/{INV_MAX} · Click to inspect · Double-click to equip/unequip · Drag to arrange
             </p>
           </div>
           <button
@@ -205,7 +210,7 @@ export function InventoryModal({
 
             <div>
               <div className="text-xs font-medium text-[#d4cde6] mb-2">
-                Equipped Gear (Left-click to unequip)
+                Equipped Gear (Click to inspect · Double-click to unequip)
               </div>
               <div className="grid grid-cols-2 gap-2">
                 {EQUIP_SLOTS.map(({ slot, label }) => {
@@ -239,6 +244,12 @@ export function InventoryModal({
                       onDragLeave={() => setHoverEquipSlot((prev) => (prev === slot ? null : prev))}
                       onDrop={(e) => handleDropOnEquip(slot, e)}
                       onClick={() => {
+                        tip.clear();
+                        if (item) {
+                          setSelected({ item, equipped: true, equippedSlot: slot });
+                        }
+                      }}
+                      onDoubleClick={() => {
                         tip.clear();
                         if (item) {
                           setSelected({ item, equipped: false });
@@ -374,7 +385,7 @@ export function InventoryModal({
           <div className="lg:col-span-7 flex flex-col gap-3.5">
             <div>
               <div className="text-xs font-medium text-[#d4cde6] mb-2">
-                Backpack (Left-click instant equip/swap · Drag to reorder)
+                Backpack (Click to inspect · Double-click to equip · Drag to reorder)
               </div>
               <div className="grid grid-cols-4 gap-2">
                 {Array.from({ length: INV_MAX }).map((_, idx) => {
@@ -424,6 +435,10 @@ export function InventoryModal({
                       onDrop={(e) => handleDropOnInv(idx, e)}
                       onClick={() => {
                         tip.clear();
+                        setSelected({ item, equipped: false });
+                      }}
+                      onDoubleClick={() => {
+                        tip.clear();
                         setSelected({ item, equipped: true });
                         onEquip(item.id);
                       }}
@@ -463,187 +478,323 @@ export function InventoryModal({
               </div>
             </div>
 
-            {/* Selected Item Actions + Weapon Sockets Forge */}
+            {/* Selected Item Detailed View + Actions + Weapon Sockets Forge */}
             <div className="mt-auto bg-[#0f0e1f] border border-[#3a365c] p-4 space-y-3">
               {freshSelected && selected ? (
-                <>
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <PixelSprite spriteKey={freshSelected.spriteKey} size={32} alt={freshSelected.name} />
-                      <div className="min-w-0">
-                        <div
-                          className="font-display text-sm font-bold truncate"
-                          style={{ color: RARITY_META[freshSelected.rarity].color }}
+                (() => {
+                  const selMeta = RARITY_META[freshSelected.rarity];
+                  const statEntries = formatStatEntries(freshSelected.stats);
+                  const compareItem = !isFreshEquipped ? snap.equipped[freshSelected.slot] : undefined;
+                  const compStats: StatBlock = compareItem?.stats ?? {};
+                  const affinity =
+                    freshSelected.slot === 'weapon' ? getWeaponAffinity(snap.classId, freshSelected) : null;
+                  return (
+                    <>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div
+                            className="w-11 h-11 flex items-center justify-center border shrink-0"
+                            style={{ borderColor: selMeta.border, backgroundColor: selMeta.bg }}
+                          >
+                            <PixelSprite spriteKey={freshSelected.spriteKey} size={32} alt={freshSelected.name} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-display text-sm font-bold" style={{ color: selMeta.color }}>
+                                {freshSelected.name}
+                                {freshSelected.upgradeLevel > 0 ? ` +${freshSelected.upgradeLevel}` : ''}
+                              </span>
+                              {isFreshEquipped && (
+                                <span className="text-[9px] font-mono-tab uppercase px-1.5 py-0.5 bg-[#1b2920] border border-[#4c9665] text-[#8be3a6]">
+                                  Equipped{freshSelectedSlot ? ` (${freshSelectedSlot})` : ''}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-[#a7a0c2] capitalize mt-0.5">
+                              <span style={{ color: selMeta.color }}>{selMeta.symbol}</span> {selMeta.label} ·{' '}
+                              {freshSelected.slot} · Floor {freshSelected.level}
+                            </div>
+                            {(freshSelected.gearClass ||
+                              freshSelected.condition ||
+                              freshSelected.weaponType ||
+                              freshSelected.armorType) && (
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[9px] font-mono-tab uppercase">
+                                {freshSelected.gearClass && (
+                                  <span
+                                    className="px-1.5 py-[1px] border bg-[#0c0b17]"
+                                    style={{
+                                      color: GEAR_CLASS_META[freshSelected.gearClass].color,
+                                      borderColor: `${GEAR_CLASS_META[freshSelected.gearClass].color}66`,
+                                    }}
+                                  >
+                                    {GEAR_CLASS_META[freshSelected.gearClass].label}
+                                  </span>
+                                )}
+                                {freshSelected.condition && (
+                                  <span
+                                    className="px-1.5 py-[1px] border bg-[#0c0b17]"
+                                    style={{
+                                      color: CONDITION_META[freshSelected.condition].color,
+                                      borderColor: `${CONDITION_META[freshSelected.condition].color}66`,
+                                    }}
+                                  >
+                                    {CONDITION_META[freshSelected.condition].label}
+                                  </span>
+                                )}
+                                {(freshSelected.weaponType || freshSelected.armorType) && (
+                                  <span className="text-[#c5c0d6]">
+                                    {freshSelected.weaponType ?? freshSelected.armorType}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelected(null)}
+                          className="p-1 text-[#8d87ab] hover:text-white cursor-pointer shrink-0"
+                          title="Close item details"
+                          aria-label="Close item details"
                         >
-                          {freshSelected.name}
-                          {freshSelected.upgradeLevel > 0 ? ` +${freshSelected.upgradeLevel}` : ''}
-                        </div>
-                        <div className="text-[11px] text-[#a7a0c2] capitalize">
-                          <span style={{ color: RARITY_META[freshSelected.rarity].color }}>
-                            {RARITY_META[freshSelected.rarity].symbol}
-                          </span>{' '}
-                          {RARITY_META[freshSelected.rarity].label} · {freshSelected.slot} · Floor {freshSelected.level}
-                        </div>
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                    </div>
-                  </div>
 
-                  {/* Weapon Sockets 1–4 Panel */}
-                  {freshSelected.slot === 'weapon' && freshSelected.sockets && freshSelected.sockets.length > 0 && (
-                    <div className="border-t border-[#2d294a] pt-2.5 space-y-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[11px] font-display text-[#ffd262] flex items-center gap-1">
-                          <Sparkles className="w-3.5 h-3.5" />
-                          Weapon Sockets ({freshSelected.sockets.length}/4)
-                        </span>
-                        {/* Element picker for Socket 1 */}
-                        <div className="flex items-center gap-1">
-                          <span className="text-[9px] text-[#9b95b5] mr-0.5">S1 Elem:</span>
-                          {ELEMENTS.map((el) => {
-                            const em = ELEMENT_META[el];
-                            const active = chosenElem === el;
+                      {freshSelected.traits && freshSelected.traits.length > 0 && (
+                        <div className="border-t border-[#2d294a] pt-2 flex flex-wrap gap-1.5">
+                          {freshSelected.traits.map((tr) => (
+                            <span
+                              key={tr}
+                              className="text-[10px] font-mono-tab px-2 py-0.5 bg-[#19162b] border border-[#3d3659] text-[#ebe0c0]"
+                            >
+                              {tr}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {statEntries.length > 0 && (
+                        <div className="border-t border-[#2d294a] pt-2 grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-1 text-xs">
+                          {statEntries.map((entry) => {
+                            const prev = compStats[entry.key] ?? 0;
+                            const diff = compareItem && compareItem.id !== freshSelected.id ? entry.raw - prev : 0;
+                            const isPct =
+                              entry.key === 'critChance' ||
+                              entry.key === 'attackSpeed' ||
+                              entry.key === 'lifesteal' ||
+                              entry.key === 'cdr' ||
+                              entry.key === 'dodge';
+                            const diffText =
+                              diff === 0
+                                ? null
+                                : `${diff > 0 ? '+' : ''}${isPct ? `${Math.round(diff * 100)}%` : Math.round(diff)}`;
                             return (
-                              <button
-                                key={el}
-                                onClick={() => setChosenElem(el)}
-                                title={`${em.label}: ${em.proc}`}
-                                className={`px-1.5 py-0.5 text-[9px] border cursor-pointer transition-colors ${
-                                  active ? 'bg-[#2a2346] font-bold' : 'bg-[#141326] opacity-70 hover:opacity-100'
-                                }`}
-                                style={{ borderColor: active ? em.color : '#332f52', color: em.color }}
+                              <div
+                                key={entry.key}
+                                className="flex items-center justify-between py-0.5 border-b border-[#1c1932]"
                               >
-                                {em.label}
-                              </button>
+                                <span className="text-[#aba4bc]">{entry.label}</span>
+                                <span className="font-mono-tab flex items-center gap-1.5">
+                                  <span className="text-[#f5f1e8]">{entry.text}</span>
+                                  {diffText && (
+                                    <span className={diff > 0 ? 'text-[#5ec97e]' : 'text-[#e05a5a]'}>
+                                      ({diffText})
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
                             );
                           })}
                         </div>
-                      </div>
+                      )}
 
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                        {freshSelected.sockets.map((sk) => {
-                          const imbueCost = getSocketImbueCost(freshSelected, sk.slotIndex);
-                          const canAfford = snap.gold >= imbueCost;
-                          const kindLabel =
-                            sk.kind === 'elemental'
-                              ? 'S1 · Element'
-                              : sk.kind === 'passive'
-                              ? 'S2 · Hero Buff'
-                              : sk.kind === 'ability'
-                              ? 'S3 · Skill Buff'
-                              : 'S4 · Ascended';
-                          return (
-                            <div
-                              key={sk.slotIndex}
-                              className="p-2 bg-[#141328] border border-[#322e52] flex items-center justify-between gap-2"
-                            >
-                              <div className="flex items-start gap-2 min-w-0">
-                                <span
-                                  className="w-2.5 h-2.5 rounded-full mt-1 shrink-0 border border-black/60"
-                                  style={{ backgroundColor: sk.filled ? sk.color : '#3b3754' }}
-                                />
-                                <div className="min-w-0">
-                                  <div className="text-[10px] font-semibold truncate" style={{ color: sk.filled ? sk.color : '#9b95b5' }}>
-                                    {kindLabel}: {sk.label}
-                                  </div>
-                                  <div className="text-[9px] text-[#a7a0c2] leading-tight">
-                                    {sk.effectDesc}
-                                  </div>
-                                </div>
-                              </div>
-                              <button
-                                onClick={() =>
-                                  onImbueSocket(
-                                    freshSelected.id,
-                                    isFreshEquipped,
-                                    sk.slotIndex,
-                                    sk.slotIndex === 0 ? chosenElem : undefined
-                                  )
-                                }
-                                disabled={!canAfford}
-                                className="px-2 py-1 text-[9px] font-mono-tab shrink-0 snes-btn-royal disabled:opacity-40 cursor-pointer"
-                              >
-                                {sk.filled ? 'Reroll' : 'Imbue'} {imbueCost}g
-                              </button>
+                      {(affinity?.status && affinity.status !== 'neutral') ||
+                      freshSelected.slot === 'weapon' ||
+                      isHeavyShield(freshSelected) ? (
+                        <div className="space-y-1 text-[10px] font-mono-tab">
+                          {affinity && affinity.status !== 'neutral' && (
+                            <div style={{ color: affinity.color }}>
+                              {affinity.status === 'matched' ? '★ ' : '⚠ '}
+                              {affinity.label}
                             </div>
-                          );
-                        })}
+                          )}
+                          {freshSelected.slot === 'weapon' && (
+                            <div className="text-[#9bc8ff]">
+                              Attack Mode: {isRangedWeapon(freshSelected) ? 'Ranged (Arrows / Bolts)' : 'Melee Strike'}
+                            </div>
+                          )}
+                          {isHeavyShield(freshSelected) && (
+                            <div className="text-[#e08972]">
+                              Dual-Hand Shield: Equip in Main Hand to Bash (locks Off-Hand), or in Off-Hand with a Weapon.
+                            </div>
+                          )}
+                        </div>
+                      ) : null}
+
+                      {/* Weapon Sockets 1–4 Panel */}
+                      {freshSelected.slot === 'weapon' &&
+                        freshSelected.sockets &&
+                        freshSelected.sockets.length > 0 && (
+                          <div className="border-t border-[#2d294a] pt-2.5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="text-[11px] font-display text-[#ffd262] flex items-center gap-1">
+                                <Sparkles className="w-3.5 h-3.5" />
+                                Weapon Sockets ({freshSelected.sockets.length}/4)
+                              </span>
+                              {/* Element picker for Socket 1 */}
+                              <div className="flex items-center gap-1">
+                                <span className="text-[9px] text-[#9b95b5] mr-0.5">S1 Elem:</span>
+                                {ELEMENTS.map((el) => {
+                                  const em = ELEMENT_META[el];
+                                  const active = chosenElem === el;
+                                  return (
+                                    <button
+                                      key={el}
+                                      onClick={() => setChosenElem(el)}
+                                      title={`${em.label}: ${em.proc}`}
+                                      className={`px-1.5 py-0.5 text-[9px] border cursor-pointer transition-colors ${
+                                        active ? 'bg-[#2a2346] font-bold' : 'bg-[#141326] opacity-70 hover:opacity-100'
+                                      }`}
+                                      style={{ borderColor: active ? em.color : '#332f52', color: em.color }}
+                                    >
+                                      {em.label}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                              {freshSelected.sockets.map((sk) => {
+                                const imbueCost = getSocketImbueCost(freshSelected, sk.slotIndex);
+                                const canAfford = snap.gold >= imbueCost;
+                                const kindLabel =
+                                  sk.kind === 'elemental'
+                                    ? 'S1 · Element'
+                                    : sk.kind === 'passive'
+                                    ? 'S2 · Hero Buff'
+                                    : sk.kind === 'ability'
+                                    ? 'S3 · Skill Buff'
+                                    : 'S4 · Ascended';
+                                return (
+                                  <div
+                                    key={sk.slotIndex}
+                                    className="p-2 bg-[#141328] border border-[#322e52] flex items-center justify-between gap-2"
+                                  >
+                                    <div className="flex items-start gap-2 min-w-0">
+                                      <span
+                                        className="w-2.5 h-2.5 rounded-full mt-1 shrink-0 border border-black/60"
+                                        style={{ backgroundColor: sk.filled ? sk.color : '#3b3754' }}
+                                      />
+                                      <div className="min-w-0">
+                                        <div
+                                          className="text-[10px] font-semibold truncate"
+                                          style={{ color: sk.filled ? sk.color : '#9b95b5' }}
+                                        >
+                                          {kindLabel}: {sk.label}
+                                        </div>
+                                        <div className="text-[9px] text-[#a7a0c2] leading-tight">
+                                          {sk.effectDesc}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <button
+                                      onClick={() =>
+                                        onImbueSocket(
+                                          freshSelected.id,
+                                          isFreshEquipped,
+                                          sk.slotIndex,
+                                          sk.slotIndex === 0 ? chosenElem : undefined
+                                        )
+                                      }
+                                      disabled={!canAfford}
+                                      className="px-2 py-1 text-[9px] font-mono-tab shrink-0 snes-btn-royal disabled:opacity-40 cursor-pointer"
+                                    >
+                                      {sk.filled ? 'Reroll' : 'Imbue'} {imbueCost}g
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                      <div className="border-t border-[#2d294a] pt-2 flex items-center justify-between gap-3 text-[11px]">
+                        <span className="text-[#8a8399] italic leading-snug">{freshSelected.flavor}</span>
+                        <span className="font-mono-tab text-[#d99a3e] shrink-0">
+                          Value: {freshSelected.value}g
+                        </span>
                       </div>
-                    </div>
-                  )}
 
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {!isFreshEquipped ? (
-                      isHeavyShield(freshSelected) || freshSelected.isLightShield || (canEquipGearSlot(freshSelected, 'weapon') && canEquipGearSlot(freshSelected, 'offhand')) ? (
-                        <>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {!isFreshEquipped ? (
+                          isHeavyShield(freshSelected) ||
+                          freshSelected.isLightShield ||
+                          (canEquipGearSlot(freshSelected, 'weapon') &&
+                            canEquipGearSlot(freshSelected, 'offhand')) ? (
+                            <>
+                              <button
+                                onClick={() => onEquip(freshSelected.id, 'weapon')}
+                                className="px-3.5 py-1.5 snes-btn-gold text-xs font-semibold cursor-pointer"
+                              >
+                                {freshSelected.weaponType === 'shield'
+                                  ? 'Equip Main Hand (Bash)'
+                                  : 'Equip Main Hand'}
+                              </button>
+                              <button
+                                disabled={snap.offhandLockedByHeavyShield}
+                                onClick={() => onEquip(freshSelected.id, 'offhand')}
+                                className="px-3.5 py-1.5 snes-btn-slate disabled:opacity-40 text-xs font-semibold cursor-pointer"
+                              >
+                                Equip Off-Hand
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={() => onEquip(freshSelected.id)}
+                              className="px-4 py-1.5 snes-btn-gold text-xs font-semibold cursor-pointer"
+                            >
+                              Equip
+                            </button>
+                          )
+                        ) : (
                           <button
-                            onClick={() => {
-                              onEquip(freshSelected.id, 'weapon');
-                              setSelected(null);
-                            }}
-                            className="px-3.5 py-1.5 snes-btn-gold text-xs font-semibold cursor-pointer"
+                            onClick={() => onUnequip(freshSelectedSlot ?? freshSelected.slot)}
+                            className="px-4 py-1.5 snes-btn-slate text-xs font-medium cursor-pointer"
                           >
-                            {freshSelected.weaponType === 'shield' ? 'Equip Main Hand (Bash)' : 'Equip Main Hand'}
+                            Unequip
                           </button>
-                          <button
-                            disabled={snap.offhandLockedByHeavyShield}
-                            onClick={() => {
-                              onEquip(freshSelected.id, 'offhand');
-                              setSelected(null);
-                            }}
-                            className="px-3.5 py-1.5 snes-btn-slate disabled:opacity-40 text-xs font-semibold cursor-pointer"
-                          >
-                            Equip Off-Hand
-                          </button>
-                        </>
-                      ) : (
+                        )}
+
                         <button
-                          onClick={() => {
-                            onEquip(freshSelected.id);
-                            setSelected(null);
-                          }}
-                          className="px-4 py-1.5 snes-btn-gold text-xs font-semibold cursor-pointer"
+                          onClick={() => onUpgrade(freshSelected.id, isFreshEquipped)}
+                          disabled={snap.gold < getUpgradeCost(freshSelected)}
+                          className="flex items-center gap-1.5 px-3.5 py-1.5 snes-btn-royal disabled:opacity-40 text-xs font-medium cursor-pointer"
                         >
-                          Equip
+                          <ArrowUp className="w-3.5 h-3.5" />
+                          Upgrade ({getUpgradeCost(freshSelected)}g)
                         </button>
-                      )
-                    ) : (
-                      <button
-                        onClick={() => {
-                          onUnequip(freshSelectedSlot ?? freshSelected.slot);
-                          setSelected(null);
-                        }}
-                        className="px-4 py-1.5 snes-btn-slate text-xs font-medium cursor-pointer"
-                      >
-                        Unequip
-                      </button>
-                    )}
 
-                    <button
-                      onClick={() => onUpgrade(freshSelected.id, isFreshEquipped)}
-                      disabled={snap.gold < getUpgradeCost(freshSelected)}
-                      className="flex items-center gap-1.5 px-3.5 py-1.5 snes-btn-royal disabled:opacity-40 text-xs font-medium cursor-pointer"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                      Upgrade ({getUpgradeCost(freshSelected)}g)
-                    </button>
-
-                    {!isFreshEquipped && (
-                      <button
-                        onClick={() => {
-                          onSalvage(freshSelected.id);
-                          setSelected(null);
-                        }}
-                        className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#2a171e] hover:bg-[#3a1f29] border border-[#6e3848] text-[#f2a0ab] text-xs font-medium cursor-pointer ml-auto"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Sell (+{Math.max(5, Math.round(freshSelected.value * 0.65))}g)
-                      </button>
-                    )}
-                  </div>
-                </>
+                        {!isFreshEquipped && (
+                          <button
+                            onClick={() => {
+                              onSalvage(freshSelected.id);
+                              setSelected(null);
+                            }}
+                            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#2a171e] hover:bg-[#3a1f29] border border-[#6e3848] text-[#f2a0ab] text-xs font-medium cursor-pointer ml-auto"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Sell (+{Math.max(5, Math.round(freshSelected.value * 0.65))}g)
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  );
+                })()
               ) : (
                 <div className="py-5 text-xs text-[#8d87ab] text-center">
-                  Left-click any item to equip, swap, or unequip instantly and inspect its upgrade &amp; socket options below.
+                  Click any equipped or backpack item to view its full details, stats, upgrades, and sockets. Double-click to equip or unequip.
                 </div>
               )}
             </div>

@@ -235,7 +235,10 @@ export function HUD({
             </div>
             {snap.companion.unlocked && (
               <button
-                onClick={onCycleCompanionMode}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  onCycleCompanionMode();
+                }}
                 title="Cycle companion mode (C)"
                 className="w-full flex items-center justify-between gap-2 px-2 py-1 mt-1 bg-[#181526] border border-[#433d63] hover:border-[#f2c86b] text-[10px] font-mono-tab cursor-pointer"
               >
@@ -300,23 +303,30 @@ export function HUD({
         </div>
 
         {/* Top-Center: Boss Bar & Toast Notification */}
-        <div className="flex-1 flex flex-col items-center gap-2 max-w-md mx-auto">
+        <div className="flex-1 flex flex-col items-center gap-2 max-w-lg mx-auto">
           {snap.activeBoss && (
-            <div className="w-full bg-[#120e19]/92 border border-[#593469] px-4 py-2.5 space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-display font-bold text-[#f2dff7] truncate">
-                  {snap.activeBoss.name}
-                  {snap.activeBoss.phase === 3
-                    ? ' · Phase III'
-                    : snap.activeBoss.phase === 2
-                    ? ' · Phase II'
-                    : ''}
-                </span>
-                <span className="font-mono-tab text-[#e0b8ed] shrink-0 ml-2">
+            <div className="w-full bg-[#120e19]/94 border-2 border-[#6e3d85] px-4 py-2.5 space-y-1.5 shadow-xl">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-display font-bold text-[#f7e8fc] truncate">
+                    {snap.activeBoss.name}
+                    {snap.activeBoss.phase === 3
+                      ? ' · Phase III'
+                      : snap.activeBoss.phase === 2
+                      ? ' · Phase II'
+                      : ''}
+                  </span>
+                  {snap.activeBoss.activeSkill && (
+                    <span className="px-1.5 py-0.5 text-[10px] font-mono-tab uppercase bg-[#2c1538] border border-[#d66dff] text-[#ffd4ff] shrink-0 animate-pulse">
+                      {snap.activeBoss.activeSkill}
+                    </span>
+                  )}
+                </div>
+                <span className="font-mono-tab text-[#e0b8ed] shrink-0">
                   {snap.activeBoss.hp}/{snap.activeBoss.maxHp}
                 </span>
               </div>
-              <div className="h-2.5 bg-[#23192b] overflow-hidden">
+              <div className="h-3 bg-[#23192b] overflow-hidden border border-[#3a2647]">
                 <div
                   className="h-full transition-all duration-150"
                   style={{
@@ -372,7 +382,10 @@ export function HUD({
               </button>
               <div className="flex items-center gap-2">
                 <button
-                  onClick={onCenterCamera}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onCenterCamera();
+                  }}
                   title="Center camera (Space)"
                   className="hover:text-[#f2eff7] cursor-pointer flex items-center gap-1"
                 >
@@ -380,7 +393,10 @@ export function HUD({
                   Center
                 </button>
                 <button
-                  onClick={onToggleFollow}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    onToggleFollow();
+                  }}
                   title="Toggle follow camera (F1)"
                   className={`cursor-pointer flex items-center gap-1 ${
                     snap.cameraFollow ? 'text-[#d99a3e]' : 'hover:text-[#f2eff7]'
@@ -422,14 +438,20 @@ export function HUD({
               </span>
             )}
             <button
-              onClick={onToggleMute}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleMute();
+              }}
               title={snap.settings.muted ? 'Unmute audio' : 'Mute audio'}
               className="p-2 bg-[#14121c]/90 border border-[#312d3d] text-[#c7c2d4] hover:border-[#d99a3e] hover:text-[#f5c273] transition-colors cursor-pointer"
             >
               {snap.settings.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
             </button>
             <button
-              onClick={onPause}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onPause();
+              }}
               title={isGp ? 'Settings (D↑ / Start)' : 'Pause & Settings (Esc)'}
               className="p-2 bg-[#14121c]/90 border border-[#312d3d] text-[#c7c2d4] hover:border-[#d99a3e] hover:text-[#f5c273] transition-colors cursor-pointer"
             >

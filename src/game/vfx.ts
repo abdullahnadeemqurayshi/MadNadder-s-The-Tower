@@ -23,7 +23,11 @@ export type VfxKind =
   | 'impact_star'
   | 'muzzle_flash'
   | 'fist_punch'
-  | 'trap_burst';
+  | 'trap_burst'
+  | 'demiurge_aura'
+  | 'water_wave'
+  | 'lightning_arc'
+  | 'blood_splatter';
 
 export interface AttackVfx {
   kind: VfxKind;
@@ -39,6 +43,7 @@ export interface AttackVfx {
   maxLife: number;
   spriteKey?: string;
   facing?: number;
+  style?: 'demiurge' | 'water' | 'lightning' | 'blood';
 }
 
 export interface GroundDecal {
@@ -178,6 +183,16 @@ export function drawAttackVfx(
   const alpha = clamp(1 - t * t, 0, 1);
 
   x.save();
+  if (v.style === 'demiurge' && v.kind !== 'afterimage') {
+    x.shadowColor = '#c05cff';
+    x.shadowBlur = 10;
+  } else if (v.style === 'water') {
+    x.shadowColor = '#4de0ff';
+    x.shadowBlur = 6;
+  } else if (v.style === 'lightning') {
+    x.shadowColor = '#fff27a';
+    x.shadowBlur = 8;
+  }
 
   switch (v.kind) {
     case 'sword_slash':
@@ -203,9 +218,17 @@ export function drawAttackVfx(
       x.globalAlpha = alpha * 0.96;
       drawTaperedArc(x, rad, startA, endA, thick, v.color, 14);
 
-      // Razor-bright incandescent leading edge
+      // Razor-bright incandescent leading edge (purple outline in demiurge style!)
       x.globalAlpha = alpha;
-      drawTaperedArc(x, rad + thick * 0.24, startA + 0.25, endA + 0.05, Math.max(1.8, thick * 0.36), '#ffffff', 12);
+      drawTaperedArc(
+        x,
+        rad + thick * 0.24,
+        startA + 0.25,
+        endA + 0.05,
+        Math.max(1.8, thick * 0.36),
+        v.style === 'demiurge' ? '#d47aff' : v.style === 'water' ? '#e8fcff' : '#ffffff',
+        12
+      );
 
       // Flung steel/elemental spark flecks racing off the blade tip
       const sparkCount = isPlayer ? 5 : 3;
@@ -850,6 +873,149 @@ export function drawAttackVfx(
         const d = ease * v.radius;
         x.fillStyle = i % 2 === 0 ? v.color : '#fff0b8';
         x.fillRect(Math.cos(a) * d - 1.5, Math.sin(a) * d - 1.5, 3, 3);
+      }
+      break;
+    }
+
+    case 'demiurge_aura': {
+      // Zaori's Demiurge Blade: blackish void pulse with glowing purple outline & rising shadow wisps
+      x.translate(v.x, v.y);
+      const r = v.radius * (0.35 + ease * 0.85);
+      // Dark obsidian void ring fill
+      x.globalAlpha = alpha * 0.45;
+      x.fillStyle = '#09040f';
+      x.beginPath();
+      x.arc(0, 0, r * 0.88, 0, Math.PI * 2);
+      x.fill();
+      // Outer sharp purple outline
+      x.globalAlpha = alpha * 0.95;
+      x.strokeStyle = '#c45cff';
+      x.lineWidth = Math.max(1.4, (1 - t) * 4.5);
+      x.beginPath();
+      x.arc(0, 0, r, 0, Math.PI * 2);
+      x.stroke();
+      // Secondary twisting dark-violet sigil ring
+      x.strokeStyle = '#6f22b8';
+      x.lineWidth = Math.max(1, (1 - t) * 3.0);
+      x.beginPath();
+      for (let i = 0; i <= 16; i++) {
+        const a = (i / 16) * Math.PI * 2 + t * 2.2;
+        const jag = i % 2 === 0 ? 1.08 : 0.86;
+        const px = Math.cos(a) * r * 0.72 * jag;
+        const py = Math.sin(a) * r * 0.72 * jag;
+        if (i === 0) x.moveTo(px, py);
+        else x.lineTo(px, py);
+      }
+      x.closePath();
+      x.stroke();
+      // Rising blackish flame wisps outlined in violet
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2 + t * 1.6;
+        const d = r * (0.45 + t * 0.42);
+        const wx = Math.cos(a) * d;
+        const wy = Math.sin(a) * d * 0.7 - t * 16;
+        x.fillStyle = '#0f061c';
+        x.strokeStyle = '#df94ff';
+        x.lineWidth = 1.1;
+        x.beginPath();
+        x.arc(wx, wy, Math.max(1.2, (1 - t * 0.5) * 4.2), 0, Math.PI * 2);
+        x.fill();
+        x.stroke();
+      }
+      break;
+    }
+
+    case 'water_wave': {
+      // Washing Pole: sweeping curved ocean wave crescent + white seafoam crest + spray droplets
+      x.translate(v.x, v.y);
+      x.rotate(v.angle);
+      const sweep = 2.45;
+      const startA = -sweep * 0.58 + ease * 0.5;
+      const endA = startA + sweep * (1.06 - ease * 0.25);
+      const rad = v.radius * (0.84 + ease * 0.26);
+      const thick = (1 - t * 0.55) * 14.5;
+
+      // Deep ocean undertow band
+      x.globalAlpha = alpha * 0.55;
+      drawTaperedArc(x, rad * 0.88, startA - 0.14, endA - 0.08, thick * 1.25, '#135e8f', 16);
+
+      // Bright cyan curling wave body
+      x.globalAlpha = alpha * 0.88;
+      drawTaperedArc(x, rad, startA, endA, thick * 0.92, '#2bc8f2', 16);
+
+      // White frothy seafoam leading edge
+      x.globalAlpha = alpha * 0.98;
+      drawTaperedArc(x, rad + thick * 0.28, startA + 0.18, endA + 0.08, Math.max(1.8, thick * 0.34), '#e8fcff', 14);
+
+      // Spraying water droplets & ripple crests
+      for (let i = 0; i < 8; i++) {
+        const f = i / 7;
+        const a = startA + (endA - startA) * f + t * 0.22;
+        const sr = rad + 4 + t * (12 + (i % 3) * 4);
+        x.fillStyle = i % 2 === 0 ? '#e8fcff' : '#58dcff';
+        x.globalAlpha = alpha * (0.9 - (i % 3) * 0.15);
+        x.beginPath();
+        x.arc(Math.cos(a) * sr, Math.sin(a) * sr, Math.max(1, (1 - t * 0.6) * 2.6), 0, Math.PI * 2);
+        x.fill();
+      }
+      break;
+    }
+
+    case 'lightning_arc': {
+      // Club and Spades: jagged branching golden-cyan storm bolt from origin to target + impact crackle
+      const x2 = v.x2 ?? v.x;
+      const y2 = v.y2 ?? v.y;
+      const segs = 7;
+      for (let pass = 0; pass < 2; pass++) {
+        x.globalAlpha = pass === 0 ? alpha * 0.72 : alpha;
+        x.strokeStyle = pass === 0 ? (v.color || '#5ecbff') : '#fffbd1';
+        x.lineWidth = pass === 0 ? Math.max(2, (1 - t) * 6.2) : Math.max(1, (1 - t) * 2.4);
+        x.beginPath();
+        x.moveTo(v.x, v.y);
+        for (let i = 1; i < segs; i++) {
+          const f = i / segs;
+          const jitter = pass === 0 ? 11 : 7;
+          const jx = Math.sin(i * 19.3 + t * 42) * jitter * (1 - t * 0.35);
+          const jy = Math.cos(i * 27.1 + t * 42) * jitter * (1 - t * 0.35);
+          x.lineTo(v.x + (x2 - v.x) * f + jx, v.y + (y2 - v.y) * f + jy);
+        }
+        x.lineTo(x2, y2);
+        x.stroke();
+      }
+      // Crackling electric ring at impact point
+      x.globalAlpha = alpha * 0.85;
+      x.strokeStyle = '#ffe96b';
+      x.lineWidth = Math.max(1, (1 - t) * 3.0);
+      x.beginPath();
+      x.arc(x2, y2, v.radius * (0.25 + ease * 0.75), 0, Math.PI * 2);
+      x.stroke();
+      break;
+    }
+
+    case 'blood_splatter': {
+      // Khan's Warhammer: visceral directional crimson blood spray
+      x.translate(v.x, v.y);
+      x.rotate(v.angle);
+      const count = 11;
+      for (let i = 0; i < count; i++) {
+        const spread = ((i / (count - 1)) - 0.5) * 1.45;
+        const speed = 0.55 + (i % 3) * 0.32;
+        const d = ease * v.radius * speed;
+        const lift = -Math.sin(t * Math.PI) * (3 + (i % 3) * 3);
+        const sz = Math.max(1.2, (1 - t * 0.5) * (i % 2 === 0 ? 4.2 : 2.8));
+        x.globalAlpha = alpha * (i % 3 === 0 ? 0.96 : 0.8);
+        x.fillStyle = i % 3 === 0 ? '#7a0a1f' : i % 2 === 0 ? '#c91435' : '#ff2e52';
+        x.beginPath();
+        x.ellipse(Math.cos(spread) * d, Math.sin(spread) * d + lift, sz * 1.35, sz * 0.85, spread, 0, Math.PI * 2);
+        x.fill();
+      }
+      // Sharp crimson slash flash core
+      if (t < 0.45) {
+        x.globalAlpha = (1 - t / 0.45) * 0.75;
+        x.fillStyle = '#ff405e';
+        x.beginPath();
+        x.arc(0, 0, v.radius * 0.28 * (1 - t), 0, Math.PI * 2);
+        x.fill();
       }
       break;
     }

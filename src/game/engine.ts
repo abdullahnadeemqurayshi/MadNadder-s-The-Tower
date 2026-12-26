@@ -365,9 +365,25 @@ export class TowerEngine {
   private gamepadConnected = false;
   private activeInputDevice: InputDevice = 'kbm';
   private hitstopTimer = 0;
+  private pathRepathTimer = 0;
+  private lastFogTx = -999;
+  private lastFogTy = -999;
+  private castingSkillVfx = false;
+  private clubComboCount = 0;
   private gpAimX: number | null = null;
   private gpAimY: number | null = null;
   private gpAimDecay = 0;
+  private resizeRafId: number | null = null;
+  private autoSaveTimer = 0;
+
+  private maybeRevealFog(radius = 8): void {
+    const tx = Math.floor(this.pl.x / TILE);
+    const ty = Math.floor(this.pl.y / TILE);
+    if (tx === this.lastFogTx && ty === this.lastFogTy) return;
+    this.lastFogTx = tx;
+    this.lastFogTy = ty;
+    revealFog(this.dungeon, this.pl.x, this.pl.y, radius);
+  }
 
   // Bound event listeners for cleanup
   private boundMouseMove: (e: MouseEvent) => void;
@@ -524,9 +540,14 @@ export class TowerEngine {
     document.addEventListener('webkitfullscreenchange', this.boundFsChange);
     if (typeof ResizeObserver !== 'undefined') {
       this.resizeObserver = new ResizeObserver(() => {
-        if (this.settings.resolution === 'auto') {
-          this.applyResolution(true);
-        }
+        if (this.settings.resolution !== 'auto') return;
+        if (this.resizeRafId !== null) cancelAnimationFrame(this.resizeRafId);
+        this.resizeRafId = requestAnimationFrame(() => {
+          this.resizeRafId = null;
+          if (this.settings.resolution === 'auto') {
+            this.applyResolution(false, true);
+          }
+        });
       });
       this.resizeObserver.observe(this.canvas);
     }
@@ -552,6 +573,7 @@ export class TowerEngine {
 
   public dispose(): void {
     if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    if (this.resizeRafId !== null) cancelAnimationFrame(this.resizeRafId);
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     window.removeEventListener('contextmenu', this.boundContextMenu, { capture: true });
@@ -585,20 +607,27 @@ export class TowerEngine {
     const parsed = parseResolution(this.settings?.resolution);
     if (parsed) return parsed;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    const cssW = this.canvas.clientWidth > 0 ? this.canvas.clientWidth : window.innerWidth;
-    const cssH = this.canvas.clientHeight > 0 ? this.canvas.clientHeight : window.innerHeight;
-    const w = Math.round(Math.max(480, cssW) * dpr);
-    const h = Math.round(Math.max(300, cssH) * dpr);
+    const cssW = this.canvas.clientWidth > 32 ? this.canvas.clientWidth : window.innerWidth;
+    const cssH = this.canvas.clientHeight > 32 ? this.canvas.clientHeight : window.innerHeight;
+    const w = Math.round(Math.max(480, cssW || 1280) * dpr);
+    const h = Math.round(Math.max(300, cssH || 720) * dpr);
     return { width: w, height: h };
   }
 
-  private applyResolution(emitNow = true): void {
+  private applyResolution(emitNow = true, ignoreSmallDelta = false): void {
     const { width, height } = this.resolveTargetResolution();
+    if (
+      ignoreSmallDelta &&
+      Math.abs(width - this.canvasW) <= 4 &&
+      Math.abs(height - this.canvasH) <= 4
+    ) {
+      return;
+    }
     const changed = width !== this.canvasW || height !== this.canvasH;
     this.canvasW = width;
     this.canvasH = height;
     this.viewH = VIEW_H;
-    this.viewW = VIEW_H * (width / height);
+    this.viewW = VIEW_H * (width / Math.max(1, height));
     this.renderScale = height / VIEW_H;
     if (this.canvas.width !== width) this.canvas.width = width;
     if (this.canvas.height !== height) this.canvas.height = height;
@@ -614,6 +643,13 @@ export class TowerEngine {
       for (const d of this.dustMotes) {
         d.x = Math.random() * this.viewW;
         d.y = Math.random() * this.viewH;
+      }
+      if (this.mode !== 'loading' && (this.mode === 'menu' || this.dungeon)) {
+        try {
+          this.draw();
+        } catch {
+          // ignore initial pre-dungeon draw
+        }
       }
     }
     if (this.dungeon) {
@@ -1070,7 +1106,7 @@ export class TowerEngine {
     const post5 = Math.max(0, this.floor - 5);
     const floorScale = 1 + (this.floor - 1) * 0.24 + (post5 > 0 ? 0.55 + post5 * 0.38 : 0);
     const mult = isBossRoom
-      ? 1 + (tpl.isBoss ? 0.12 : 0)
+      ? 1 + (tpl.isBoss ? 0.18 : 0)
       : tpl.isMimic
       ? 1 + (this.floor - 1) * 0.22 + (post5 > 0 ? 0.35 + post5 * 0.25 : 0)
       : floorScale;
@@ -1121,9 +1157,10 @@ export class TowerEngine {
       flankAngle: Math.random() * Math.PI * 2,
       homeX: x,
       homeY: y,
-      specialTimer: tpl.isBoss ? 2.8 : 3.2,
+      specialTimer: tpl.isBoss ? 1.5 : tpl.isMiniBoss ? 1.85 : 3.2,
       summonDone: 0,
       phase: 1,
+      bossSkillIndex: 0,
     };
   }
 
@@ -1151,6 +1188,9 @@ export class TowerEngine {
     this.pl.vx = 0;
     this.pl.vy = 0;
     this.pl.path = [];
+    this.pathRepathTimer = 0;
+    this.lastFogTx = -999;
+    this.lastFogTy = -999;
     this.pl.targetEnemyId = null;
     this.pl.targetChestId = null;
     this.pl.targetLeverId = null;
@@ -1915,6 +1955,10 @@ export class TowerEngine {
 
   public setMode(mode: GameMode): void {
     if (mode !== 'play') this.hoveredWorldItem = null;
+    if (mode === 'menu') {
+      this.loadingJob = null;
+      this.loadingState = null;
+    }
     this.mode = mode;
     if (mode === 'menu') this.audio.setMood('menu');
     else if (mode === 'floorClear') this.audio.setMood('sanctuary');
@@ -2040,6 +2084,22 @@ export class TowerEngine {
     this.emit();
   }
 
+  public giveEncyclopediaItem(item: Item): boolean {
+    this.audio.unlock();
+    if (this.inventory.length >= INV_MAX) {
+      this.warnAction('Inventory is full! Drop or sell an item first.');
+      return false;
+    }
+    this.inventory.push(item);
+    this.lootFoundCount++;
+    this.audio.sfxLoot(item.rarity === 'transcendent' || item.rarity === 'boss' || item.rarity === 'mythic');
+    this.gamepad.rumble('interact');
+    this.showToast(`Added ${item.name} to inventory!`, RARITY_META[item.rarity].color);
+    this.saveRun();
+    this.emit();
+    return true;
+  }
+
   // --- INPUT HANDLERS (Right-click Move & Attack!) ---
   private handleMouseMove(e: MouseEvent): void {
     const r = this.canvas.getBoundingClientRect();
@@ -2084,6 +2144,14 @@ export class TowerEngine {
   }
 
   private handleMouseDown(e: MouseEvent): void {
+    if (e.button >= 3) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (document.activeElement instanceof HTMLButtonElement) {
+      document.activeElement.blur();
+    }
     this.audio.unlock();
     this.handleMouseMove(e);
     if (e.button === 1) {
@@ -2224,8 +2292,10 @@ export class TowerEngine {
     let clickedEnemy: Enemy | null = null;
     let bestD = Infinity;
     for (const en of this.enemies) {
-      const hitRadius = en.size + 11;
-      const d = Math.hypot(wx - en.x, wy - en.y);
+      const hitRadius = en.isBoss || en.isMiniBoss ? en.size * 1.05 + 14 : en.size + 11;
+      const dFeet = Math.hypot(wx - en.x, wy - en.y);
+      const dTorso = en.isBoss || en.isMiniBoss ? Math.hypot(wx - en.x, wy - (en.y - en.size * 0.72)) : dFeet;
+      const d = Math.min(dFeet, dTorso);
       if (d <= hitRadius && d < bestD) {
         bestD = d;
         clickedEnemy = en;
@@ -2382,6 +2452,53 @@ export class TowerEngine {
     this.audio.sfxCast();
     this.gamepad.rumble('castAbility');
 
+    const trId = this.equipped.weapon?.transcendentId;
+    if (trId === 'zaori_demiurge_blade') {
+      this.spawnVfx({
+        kind: 'demiurge_aura',
+        x: this.pl.x,
+        y: this.pl.y,
+        angle: ang,
+        radius: 62,
+        color: '#12071d',
+        secondary: '#c85cff',
+        life: 0.48,
+        maxLife: 0.48,
+        style: 'demiurge',
+      });
+      this.spawnBurst(this.pl.x, this.pl.y, '#c85cff', 12);
+    } else if (trId === 'washing_pole') {
+      this.spawnVfx({
+        kind: 'water_wave',
+        x: this.pl.x,
+        y: this.pl.y,
+        angle: ang,
+        radius: 56,
+        color: '#2bc8f2',
+        secondary: '#e8fcff',
+        life: 0.36,
+        maxLife: 0.36,
+        style: 'water',
+      });
+    } else if (trId === 'club_and_spades') {
+      this.spawnVfx({
+        kind: 'lightning_arc',
+        x: this.pl.x,
+        y: this.pl.y,
+        x2: this.pl.x + Math.cos(ang) * 58,
+        y2: this.pl.y + Math.sin(ang) * 58,
+        angle: ang,
+        radius: 22,
+        color: '#5ecbff',
+        life: 0.24,
+        maxLife: 0.24,
+        style: 'lightning',
+      });
+    }
+
+    const prevProjLen = this.projectiles.length;
+    this.castingSkillVfx = true;
+    try {
     // --- WARRIOR ---
     if (ab.id === 'whirlwind') {
       this.spawnVfx({ kind: 'whirlwind', x: this.pl.x, y: this.pl.y, angle: ang, radius: 48, color: '#e07a52', life: 0.42, maxLife: 0.42 });
@@ -2389,7 +2506,7 @@ export class TowerEngine {
       this.shake(0.14, 2.5);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 54 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 1.65 * dmgMult);
+          this.damageEnemy(en, stats.damage * 1.15 * dmgMult);
         }
       }
     } else if (ab.id === 'shield_bash') {
@@ -2400,14 +2517,14 @@ export class TowerEngine {
       this.shake(0.16, 3);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - tx, en.y - ty) <= 44 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 1.35 * dmgMult);
-          en.stunTimer = Math.max(en.stunTimer, 1.8);
+          this.damageEnemy(en, stats.damage * 0.95 * dmgMult);
+          en.stunTimer = Math.max(en.stunTimer, 1.3);
           this.spawnText(en.x, en.y - 16, 'STUN', '#f2d479');
         }
       }
     } else if (ab.id === 'war_cry') {
       this.pl.warCryTimer = 5;
-      const heal = Math.round(stats.maxHp * 0.22);
+      const heal = Math.round(stats.maxHp * 0.14);
       this.pl.hp = Math.min(stats.maxHp, this.pl.hp + heal);
       this.pl.healFlash = 0.35;
       this.spawnVfx({ kind: 'war_cry', x: this.pl.x, y: this.pl.y, angle: 0, radius: 56, color: '#f2784b', life: 0.52, maxLife: 0.52 });
@@ -2423,18 +2540,18 @@ export class TowerEngine {
       this.shake(0.28, 4.5);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - tx, en.y - ty) <= 64 + en.size * 0.4) {
-          this.damageEnemy(en, stats.damage * 2.4 * dmgMult);
+          this.damageEnemy(en, stats.damage * 1.55 * dmgMult);
           en.stunTimer = Math.max(en.stunTimer, 0.9);
         }
       }
     } else if (ab.id === 'iron_bulwark') {
-      const heal = Math.round(stats.maxHp * 0.14);
+      const heal = Math.round(stats.maxHp * 0.1);
       this.pl.hp = Math.min(stats.maxHp, this.pl.hp + heal);
       this.pl.healFlash = 0.35;
       this.spawnVfx({ kind: 'war_cry', x: this.pl.x, y: this.pl.y, angle: 0, radius: 58, color: '#f2c86b', life: 0.46, maxLife: 0.46 });
       this.spawnRing(this.pl.x, this.pl.y, 60, '#f2c86b', 0.45);
       this.shake(0.16, 2.8);
-      const baseDmg = (stats.damage * 1.15 + stats.armor * 1.6) * dmgMult;
+      const baseDmg = (stats.damage * 0.8 + stats.armor * 1.0) * dmgMult;
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 62 + en.size * 0.4) {
           this.damageEnemy(en, baseDmg);
@@ -2451,7 +2568,7 @@ export class TowerEngine {
       for (const en of [...this.enemies]) {
         const d = Math.hypot(en.x - this.pl.x, en.y - this.pl.y);
         if (d <= 72 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 2.9 * dmgMult, true);
+          this.damageEnemy(en, stats.damage * 1.85 * dmgMult);
           en.burnTimer = Math.max(en.burnTimer, 3.2);
         }
       }
@@ -2466,7 +2583,7 @@ export class TowerEngine {
         vx: Math.cos(ang) * 245,
         vy: Math.sin(ang) * 245,
         radius: 5.5,
-        damage: stats.spellPower * 1.85 * dmgMult,
+        damage: stats.spellPower * 1.2 * dmgMult,
         color: '#ff7e3a',
         life: 0.95,
         maxLife: 0.95,
@@ -2480,8 +2597,8 @@ export class TowerEngine {
       this.spawnBurst(this.pl.x, this.pl.y, '#c4f2ff', 18);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 78 + en.size * 0.5) {
-          this.damageEnemy(en, stats.spellPower * 1.3 * dmgMult);
-          en.slowTimer = Math.max(en.slowTimer, 3.2);
+          this.damageEnemy(en, stats.spellPower * 0.85 * dmgMult);
+          en.slowTimer = Math.max(en.slowTimer, 2.4);
           this.spawnText(en.x, en.y - 16, 'CHILL', '#67d1ff');
         }
       }
@@ -2500,13 +2617,13 @@ export class TowerEngine {
         }
       }
       this.pl.path = [];
-      revealFog(this.dungeon, this.pl.x, this.pl.y, 8);
+      this.maybeRevealFog(8);
       this.spawnVfx({ kind: 'blink_tether', x: startX, y: startY, x2: this.pl.x, y2: this.pl.y, angle: ang, radius: 16, color: '#b078ff', life: 0.34, maxLife: 0.34 });
       this.spawnDecal({ kind: 'rune', x: this.pl.x, y: this.pl.y, radius: 22, angle: ang, color: '#d6b3ff', life: 4, maxLife: 4 });
       this.spawnBurst(this.pl.x, this.pl.y, '#d6b3ff', 14);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 46) {
-          this.damageEnemy(en, stats.spellPower * 0.9 * dmgMult);
+          this.damageEnemy(en, stats.spellPower * 0.6 * dmgMult);
         }
       }
     } else if (ab.id === 'meteor_shard') {
@@ -2522,7 +2639,7 @@ export class TowerEngine {
         this.shake(0.32, 5.2);
         for (const en of [...this.enemies]) {
           if (Math.hypot(en.x - tx, en.y - ty) <= 80 + en.size * 0.5) {
-            this.damageEnemy(en, stats.spellPower * 3.0 * dmgMult);
+            this.damageEnemy(en, stats.spellPower * 1.85 * dmgMult);
             en.burnTimer = Math.max(en.burnTimer, 3.0);
           }
         }
@@ -2538,7 +2655,7 @@ export class TowerEngine {
           vx: Math.cos(a) * 290,
           vy: Math.sin(a) * 290,
           radius: 4.5,
-          damage: stats.spellPower * 1.15 * dmgMult,
+          damage: stats.spellPower * 0.7 * dmgMult,
           color: '#8ce6ff',
           life: 0.85,
           maxLife: 0.85,
@@ -2555,8 +2672,8 @@ export class TowerEngine {
       this.shake(0.24, 4.2);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 92 + en.size * 0.5) {
-          this.damageEnemy(en, stats.spellPower * 2.25 * dmgMult);
-          en.stunTimer = Math.max(en.stunTimer, 1.3);
+          this.damageEnemy(en, stats.spellPower * 1.4 * dmgMult);
+          en.stunTimer = Math.max(en.stunTimer, 0.9);
         }
       }
     }
@@ -2566,7 +2683,7 @@ export class TowerEngine {
       this.pl.dashVx = Math.cos(ang) * 530;
       this.pl.dashVy = Math.sin(ang) * 530;
       this.pl.dashHitIds.clear();
-      this.pl.dashDmg = stats.damage * 1.7 * dmgMult;
+      this.pl.dashDmg = stats.damage * 1.15 * dmgMult;
       this.pl.afterimageTimer = 0;
       this.pl.path = [];
       this.spawnBurst(this.pl.x, this.pl.y, '#8f72e0', 10);
@@ -2581,7 +2698,7 @@ export class TowerEngine {
           vx: Math.cos(a) * 265,
           vy: Math.sin(a) * 265,
           radius: 4,
-          damage: (stats.damage * 0.9 + stats.spellPower * 0.45) * dmgMult,
+          damage: (stats.damage * 0.55 + stats.spellPower * 0.25) * dmgMult,
           color: '#5ec97e',
           life: 0.62,
           maxLife: 0.62,
@@ -2590,7 +2707,7 @@ export class TowerEngine {
         });
       }
     } else if (ab.id === 'smoke_veil') {
-      this.pl.smokeVeilTimer = 4.5;
+      this.pl.smokeVeilTimer = 3.5;
       this.spawnVfx({ kind: 'smoke_cloud', x: this.pl.x, y: this.pl.y, angle: 0, radius: 52, color: '#9ea6b8', life: 0.72, maxLife: 0.72 });
       this.spawnText(this.pl.x, this.pl.y - 18, 'SMOKE VEIL', '#d0d5e0');
     } else if (ab.id === 'execute') {
@@ -2616,12 +2733,13 @@ export class TowerEngine {
         this.pl.x = bx;
         this.pl.y = target.y;
       }
+      this.maybeRevealFog(8);
       this.spawnVfx({ kind: 'blink_tether', x: startX, y: startY, x2: target.x, y2: target.y, angle: 0, radius: 14, color: '#d93850', life: 0.28, maxLife: 0.28 });
       this.spawnVfx({ kind: 'execute_x', x: target.x, y: target.y, angle: 0, radius: 24, color: '#d93850', life: 0.36, maxLife: 0.36 });
       const lowHp = target.hp / target.maxHp <= 0.4;
-      const dmg = stats.damage * (lowHp ? 4.0 : 2.6) * dmgMult;
+      const dmg = stats.damage * (lowHp ? 2.45 : 1.65) * dmgMult;
       this.shake(0.18, 3.5);
-      this.damageEnemy(target, dmg, true);
+      this.damageEnemy(target, dmg, lowHp);
     } else if (ab.id === 'venom_spiral') {
       for (let i = 0; i < 8; i++) {
         const a = (i / 8) * Math.PI * 2 + ang;
@@ -2633,7 +2751,7 @@ export class TowerEngine {
           vx: Math.cos(a) * 235,
           vy: Math.sin(a) * 235,
           radius: 4,
-          damage: (stats.damage * 0.85 + stats.spellPower * 0.6) * dmgMult,
+          damage: (stats.damage * 0.5 + stats.spellPower * 0.3) * dmgMult,
           color: '#6ee07f',
           life: 0.6,
           maxLife: 0.6,
@@ -2650,8 +2768,8 @@ export class TowerEngine {
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 84 + en.size * 0.5) {
           this.spawnVfx({ kind: 'execute_x', x: en.x, y: en.y, angle: ang, radius: 20, color: '#c48aff', life: 0.28, maxLife: 0.28 });
-          this.damageEnemy(en, stats.damage * 2.55 * dmgMult, true);
-          drained += Math.round(stats.damage * 0.45);
+          this.damageEnemy(en, stats.damage * 1.55 * dmgMult);
+          drained += Math.round(stats.damage * 0.25);
         }
       }
       if (drained > 0) {
@@ -2671,7 +2789,7 @@ export class TowerEngine {
         if (d <= 62 + en.size * 0.5) {
           const dot = (dx * Math.cos(ang) + dy * Math.sin(ang)) / Math.max(1, d);
           if (dot > -0.25 || d < 22) {
-            this.damageEnemy(en, stats.damage * 1.85 * dmgMult);
+            this.damageEnemy(en, stats.damage * 1.2 * dmgMult);
             if (!en.isBoss && this.dungeon) {
               const kx = en.x + Math.cos(ang) * 14;
               const ky = en.y + Math.sin(ang) * 14;
@@ -2688,27 +2806,27 @@ export class TowerEngine {
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - tx, en.y - ty) <= 48 + en.size * 0.5) {
           const low = en.hp / en.maxHp <= 0.45;
-          this.damageEnemy(en, stats.damage * (low ? 3.4 : 2.6) * dmgMult, low);
+          this.damageEnemy(en, stats.damage * (low ? 2.15 : 1.65) * dmgMult, low);
         }
       }
     } else if (ab.id === 'blade_rend') {
       this.spawnVfx({ kind: 'dagger_cross', x: this.pl.x + Math.cos(ang) * 22, y: this.pl.y + Math.sin(ang) * 22, angle: ang, radius: 32, color: '#f5b867', life: 0.24, maxLife: 0.24 });
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - (this.pl.x + Math.cos(ang) * 22), en.y - (this.pl.y + Math.sin(ang) * 22)) <= 36 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 1.55 * dmgMult);
+          this.damageEnemy(en, stats.damage * 1.05 * dmgMult);
           en.burnTimer = Math.max(en.burnTimer, 2.8);
           this.spawnText(en.x, en.y - 16, 'BLEED', '#ff6e7a');
         }
       }
     } else if (ab.id === 'blade_riposte') {
-      const heal = Math.round(stats.maxHp * 0.1);
+      const heal = Math.round(stats.maxHp * 0.07);
       this.pl.hp = Math.min(stats.maxHp, this.pl.hp + heal);
       this.pl.healFlash = 0.28;
       this.spawnVfx({ kind: 'shield_bash', x: this.pl.x, y: this.pl.y, angle: ang, radius: 42, color: '#e6d68a', life: 0.3, maxLife: 0.3 });
       this.spawnRing(this.pl.x, this.pl.y, 44, '#e6d68a', 0.3);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 50 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 1.55 * dmgMult);
+          this.damageEnemy(en, stats.damage * 1.05 * dmgMult);
         }
       }
       this.spawnText(this.pl.x, this.pl.y - 18, `RIPOSTE +${heal}`, '#e6d68a');
@@ -2717,7 +2835,7 @@ export class TowerEngine {
       this.shake(0.18, 3.0);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 66 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 2.2 * dmgMult, Math.random() < 0.65);
+          this.damageEnemy(en, stats.damage * 1.35 * dmgMult, Math.random() < 0.3);
         }
       }
     } else if (ab.id === 'impale_lunge') {
@@ -2728,7 +2846,7 @@ export class TowerEngine {
         const proj = dx * Math.cos(ang) + dy * Math.sin(ang);
         const perp = Math.abs(-dx * Math.sin(ang) + dy * Math.cos(ang));
         if (proj >= -4 && proj <= 76 + en.size * 0.5 && perp <= 18 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 1.7 * dmgMult);
+          this.damageEnemy(en, stats.damage * 1.15 * dmgMult);
         }
       }
     } else if (ab.id === 'halberd_sweep') {
@@ -2737,7 +2855,7 @@ export class TowerEngine {
       for (const en of [...this.enemies]) {
         const d = Math.hypot(en.x - this.pl.x, en.y - this.pl.y);
         if (d <= 70 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 2.05 * dmgMult);
+          this.damageEnemy(en, stats.damage * 1.3 * dmgMult);
           if (!en.isBoss && this.dungeon) {
             const ka = Math.atan2(en.y - this.pl.y, en.x - this.pl.x);
             const kx = en.x + Math.cos(ka) * 18;
@@ -2758,11 +2876,12 @@ export class TowerEngine {
         }
       }
       this.pl.path = [];
+      this.maybeRevealFog(8);
       this.spawnVfx({ kind: 'earthsplitter', x: this.pl.x, y: this.pl.y, angle: ang, radius: 54, color: '#8ae0ff', life: 0.42, maxLife: 0.42 });
       this.shake(0.2, 3.4);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 58 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 2.15 * dmgMult);
+          this.damageEnemy(en, stats.damage * 1.4 * dmgMult);
         }
       }
     } else if (ab.id === 'phalanx_ring') {
@@ -2772,8 +2891,8 @@ export class TowerEngine {
       for (const en of [...this.enemies]) {
         const d = Math.hypot(en.x - this.pl.x, en.y - this.pl.y);
         if (d <= 72 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 1.85 * dmgMult);
-          en.stunTimer = Math.max(en.stunTimer, 1.3);
+          this.damageEnemy(en, stats.damage * 1.15 * dmgMult);
+          en.stunTimer = Math.max(en.stunTimer, 0.9);
           if (!en.isBoss && this.dungeon) {
             const ka = Math.atan2(en.y - this.pl.y, en.x - this.pl.x);
             const kx = en.x + Math.cos(ka) * 26;
@@ -2789,7 +2908,7 @@ export class TowerEngine {
       this.shake(0.18, 3.2);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - tx, en.y - ty) <= 44 + en.size * 0.5) {
-          this.damageEnemy(en, (stats.damage * 1.8 + en.armor * 0.5) * dmgMult);
+          this.damageEnemy(en, (stats.damage * 1.2 + en.armor * 0.35) * dmgMult);
           if (!en.isBoss) en.stunTimer = Math.max(en.stunTimer, 0.9);
         }
       }
@@ -2798,8 +2917,8 @@ export class TowerEngine {
       this.shake(0.26, 4.2);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 68 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 2.0 * dmgMult);
-          en.stunTimer = Math.max(en.stunTimer, 2.1);
+          this.damageEnemy(en, stats.damage * 1.25 * dmgMult);
+          en.stunTimer = Math.max(en.stunTimer, 1.4);
           this.spawnText(en.x, en.y - 16, 'STUN', '#f2d479');
         }
       }
@@ -2814,7 +2933,7 @@ export class TowerEngine {
           vx: Math.cos(a) * 310,
           vy: Math.sin(a) * 310,
           radius: 4.5,
-          damage: stats.spellPower * 1.05 * dmgMult,
+          damage: stats.spellPower * 0.65 * dmgMult,
           color: '#ffe066',
           life: 0.78,
           maxLife: 0.78,
@@ -2831,7 +2950,7 @@ export class TowerEngine {
         vx: Math.cos(ang) * 340,
         vy: Math.sin(ang) * 340,
         radius: 5,
-        damage: stats.damage * 1.95 * dmgMult,
+        damage: stats.damage * 1.25 * dmgMult,
         color: '#f2d38a',
         life: 0.95,
         maxLife: 0.95,
@@ -2850,7 +2969,7 @@ export class TowerEngine {
           vx: Math.cos(a) * 285,
           vy: Math.sin(a) * 285,
           radius: 4,
-          damage: stats.damage * 1.05 * dmgMult,
+          damage: stats.damage * 0.6 * dmgMult,
           color: '#a4e386',
           life: 0.76,
           maxLife: 0.76,
@@ -2867,7 +2986,7 @@ export class TowerEngine {
         vx: Math.cos(ang) * 300,
         vy: Math.sin(ang) * 300,
         radius: 5,
-        damage: stats.damage * 1.65 * dmgMult,
+        damage: stats.damage * 1.05 * dmgMult,
         color: '#78e0ff',
         life: 0.9,
         maxLife: 0.9,
@@ -2887,7 +3006,7 @@ export class TowerEngine {
         this.shake(0.22, 3.6);
         for (const en of [...this.enemies]) {
           if (Math.hypot(en.x - tx, en.y - ty) <= 76 + en.size * 0.5) {
-            this.damageEnemy(en, stats.damage * 2.55 * dmgMult);
+            this.damageEnemy(en, stats.damage * 1.6 * dmgMult);
           }
         }
       }, 320);
@@ -2901,7 +3020,7 @@ export class TowerEngine {
         vx: Math.cos(ang) * 355,
         vy: Math.sin(ang) * 355,
         radius: 5.5,
-        damage: stats.damage * 2.2 * dmgMult,
+        damage: stats.damage * 1.4 * dmgMult,
         color: '#f2b866',
         life: 0.95,
         maxLife: 0.95,
@@ -2919,7 +3038,7 @@ export class TowerEngine {
           vx: Math.cos(a) * 290,
           vy: Math.sin(a) * 290,
           radius: 3.5,
-          damage: stats.damage * 0.78 * dmgMult,
+          damage: stats.damage * 0.45 * dmgMult,
           color: '#ff9652',
           life: 0.42,
           maxLife: 0.42,
@@ -2936,7 +3055,7 @@ export class TowerEngine {
         vx: Math.cos(ang) * 290,
         vy: Math.sin(ang) * 290,
         radius: 6,
-        damage: stats.damage * 2.85 * dmgMult,
+        damage: stats.damage * 1.75 * dmgMult,
         color: '#ff7842',
         life: 0.95,
         maxLife: 0.95,
@@ -2949,20 +3068,20 @@ export class TowerEngine {
       const ty = this.pl.y + Math.sin(ang) * 24;
       this.spawnVfx({ kind: 'shield_bash', x: this.pl.x, y: this.pl.y, angle: ang, radius: 52, color: '#f2d479', life: 0.38, maxLife: 0.38 });
       this.shake(0.24, 4.0);
-      const baseDmg = (stats.damage * 1.9 + stats.armor * 2.2) * dmgMult;
+      const baseDmg = (stats.damage * 1.15 + stats.armor * 1.25) * dmgMult;
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - tx, en.y - ty) <= 58 + en.size * 0.5) {
           this.damageEnemy(en, baseDmg);
-          en.stunTimer = Math.max(en.stunTimer, 2.0);
+          en.stunTimer = Math.max(en.stunTimer, 1.3);
         }
       }
     } else if (ab.id === 'fortress_pulse') {
-      const heal = Math.round(stats.maxHp * 0.18);
+      const heal = Math.round(stats.maxHp * 0.12);
       this.pl.hp = Math.min(stats.maxHp, this.pl.hp + heal);
       this.pl.healFlash = 0.35;
       this.spawnRing(this.pl.x, this.pl.y, 76, '#a8c8ff', 0.48);
       this.shake(0.2, 3.2);
-      const baseDmg = (stats.damage * 1.4 + stats.armor * 2.0) * dmgMult;
+      const baseDmg = (stats.damage * 0.9 + stats.armor * 1.15) * dmgMult;
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 78 + en.size * 0.5) {
           this.damageEnemy(en, baseDmg);
@@ -2978,7 +3097,7 @@ export class TowerEngine {
       this.spawnVfx({ kind: 'impact_star', x: tx, y: ty, angle: ang, radius: 18, color: '#ffe5a8', life: 0.2, maxLife: 0.2 });
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - tx, en.y - ty) <= 34 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 1.75 * dmgMult);
+          this.damageEnemy(en, stats.damage * 1.15 * dmgMult);
           if (!en.isBoss && this.dungeon) {
             const kx = en.x + Math.cos(ang) * 20;
             const ky = en.y + Math.sin(ang) * 20;
@@ -2991,7 +3110,7 @@ export class TowerEngine {
       this.spawnVfx({ kind: 'whirlwind', x: this.pl.x, y: this.pl.y, angle: ang, radius: 46, color: '#ffbe70', life: 0.34, maxLife: 0.34 });
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 52 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 1.95 * dmgMult);
+          this.damageEnemy(en, stats.damage * 1.25 * dmgMult);
         }
       }
     } else if (ab.id === 'chi_dash') {
@@ -2999,7 +3118,7 @@ export class TowerEngine {
       this.pl.dashVx = Math.cos(ang) * 510;
       this.pl.dashVy = Math.sin(ang) * 510;
       this.pl.dashHitIds.clear();
-      this.pl.dashDmg = stats.damage * 1.8 * dmgMult;
+      this.pl.dashDmg = stats.damage * 1.15 * dmgMult;
       this.pl.afterimageTimer = 0;
       this.pl.path = [];
       this.spawnBurst(this.pl.x, this.pl.y, '#7ee6d6', 12);
@@ -3008,9 +3127,20 @@ export class TowerEngine {
       this.shake(0.24, 4.0);
       for (const en of [...this.enemies]) {
         if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 66 + en.size * 0.5) {
-          this.damageEnemy(en, stats.damage * 2.1 * dmgMult);
-          en.stunTimer = Math.max(en.stunTimer, 1.5);
+          this.damageEnemy(en, stats.damage * 1.35 * dmgMult);
+          en.stunTimer = Math.max(en.stunTimer, 1.0);
         }
+      }
+    }
+    } finally {
+      this.castingSkillVfx = false;
+    }
+
+    // Zaori's Demiurge Blade: turn all skill projectiles blackish with purple outline aura
+    if (trId === 'zaori_demiurge_blade' && this.projectiles.length > prevProjLen) {
+      for (let i = prevProjLen; i < this.projectiles.length; i++) {
+        this.projectiles[i].color = '#c45cff';
+        this.projectiles[i].kind = 'void';
       }
     }
 
@@ -3203,6 +3333,7 @@ export class TowerEngine {
       }
     } else if (weapon?.weaponType === 'spear' || weapon?.weaponType === 'halberd') {
       this.audio.sfxAttack(0, 0, 'sword');
+      const isKhan = weapon.transcendentId === 'khan_warhammer';
       const reachRadius = 36 + (weapon?.attackRangeBonus ?? 0) * 0.85;
       this.spawnVfx({
         kind: 'spear_thrust',
@@ -3210,21 +3341,21 @@ export class TowerEngine {
         y: this.pl.y,
         angle: ang,
         radius: reachRadius,
-        color: elemCol ?? (weapon.weaponType === 'halberd' ? '#ffd98a' : '#a8dcff'),
+        color: isKhan ? '#d92647' : elemCol ?? (weapon.weaponType === 'halberd' ? '#ffd98a' : '#a8dcff'),
         life: 0.22,
         maxLife: 0.22,
       });
       if (weapon.weaponType === 'halberd') {
         this.spawnVfx({
-          kind: 'sword_slash',
-          x: this.pl.x,
-          y: this.pl.y,
+          kind: isKhan ? 'mace_slam' : 'sword_slash',
+          x: isKhan ? en.x : this.pl.x,
+          y: isKhan ? en.y + 2 : this.pl.y,
           angle: ang,
-          radius: reachRadius * 0.85,
-          color: elemCol ?? '#ffe29e',
-          secondary: '#d9e6ff',
-          life: 0.24,
-          maxLife: 0.24,
+          radius: isKhan ? 34 : reachRadius * 0.85,
+          color: isKhan ? '#c91435' : elemCol ?? '#ffe29e',
+          secondary: isKhan ? '#ff5270' : '#d9e6ff',
+          life: 0.26,
+          maxLife: 0.26,
         });
       }
       this.damageEnemy(en, stats.damage);
@@ -3238,49 +3369,122 @@ export class TowerEngine {
       }
     } else if (weapon?.weaponType === 'mace') {
       this.audio.sfxAttack(0, 0, 'sword');
+      const isClub = weapon.transcendentId === 'club_and_spades';
+      let isThirdBash = false;
+      if (isClub) {
+        this.clubComboCount = (this.clubComboCount % 3) + 1;
+        isThirdBash = this.clubComboCount === 3;
+        this.spawnVfx({
+          kind: 'lightning_arc',
+          x: this.pl.x,
+          y: this.pl.y - 4,
+          x2: en.x,
+          y2: en.y - 4,
+          angle: ang,
+          radius: isThirdBash ? 36 : 20,
+          color: isThirdBash ? '#ffe96b' : '#5ecbff',
+          life: isThirdBash ? 0.34 : 0.22,
+          maxLife: isThirdBash ? 0.34 : 0.22,
+          style: 'lightning',
+        });
+        this.spawnBurst(en.x, en.y, isThirdBash ? '#fff58a' : '#5ecbff', isThirdBash ? 18 : 8);
+      }
       this.spawnVfx({
         kind: 'mace_slam',
         x: en.x,
         y: en.y + 2,
         angle: ang,
-        radius: 30,
-        color: elemCol ?? '#ffbc6b',
-        life: 0.28,
-        maxLife: 0.28,
+        radius: isThirdBash ? 46 : isClub ? 36 : 30,
+        color: isClub ? (isThirdBash ? '#fff27a' : '#5ecbff') : elemCol ?? '#ffbc6b',
+        life: isThirdBash ? 0.36 : 0.28,
+        maxLife: isThirdBash ? 0.36 : 0.28,
+        style: isClub ? 'lightning' : undefined,
       });
       this.spawnDecal({
         kind: 'crack',
         x: en.x,
         y: en.y + 3,
-        radius: 14,
+        radius: isThirdBash ? 24 : 14,
         angle: ang,
-        color: elemCol ?? '#d99a3e',
+        color: isClub ? '#7de0ff' : elemCol ?? '#d99a3e',
         life: 6,
         maxLife: 6,
       });
-      this.damageEnemy(en, stats.damage);
+      const hitMult = isThirdBash ? 2.0 : 1.0;
+      if (isThirdBash) {
+        this.shake(0.24, 4.2);
+        this.spawnRing(en.x, en.y, 52, '#ffe96b', 0.36);
+        this.spawnText(en.x, en.y - 24, 'BASH!', '#fff27a', true);
+        if (!en.isBoss) en.stunTimer = Math.max(en.stunTimer, 1.15);
+      }
+      this.damageEnemy(en, stats.damage * hitMult);
       if (weapon?.cleave !== false) {
+        const rad = isThirdBash ? 48 : isClub ? 38 : 30;
         for (const other of [...this.enemies]) {
-          if (other.id !== en.id && Math.hypot(other.x - en.x, other.y - en.y) < 30) {
-            this.damageEnemy(other, stats.damage * 0.5);
+          if (other.id !== en.id && Math.hypot(other.x - en.x, other.y - en.y) < rad) {
+            this.damageEnemy(other, stats.damage * (isThirdBash ? 0.95 : 0.5));
+            if (isThirdBash && !other.isBoss) other.stunTimer = Math.max(other.stunTimer, 0.85);
           }
         }
       }
     } else {
       this.audio.sfxAttack(0, 0, 'sword');
       const isZwei = weapon?.weaponType === 'zweihander';
-      const reachRadius = (isZwei ? 38 : 30) + (weapon?.attackRangeBonus ?? 0) * 0.7;
-      this.spawnVfx({
-        kind: 'sword_slash',
-        x: this.pl.x,
-        y: this.pl.y,
-        angle: ang,
-        radius: reachRadius,
-        color: elemCol ?? (isZwei ? '#ffcf6b' : '#f2b866'),
-        secondary: isZwei ? '#ff7e42' : '#d6e4ff',
-        life: isZwei ? 0.28 : 0.23,
-        maxLife: isZwei ? 0.28 : 0.23,
-      });
+      const isZaori = weapon?.transcendentId === 'zaori_demiurge_blade';
+      const isWash = weapon?.transcendentId === 'washing_pole';
+      const reachRadius = (isWash ? 46 : isZwei ? 38 : 30) + (weapon?.attackRangeBonus ?? 0) * 0.7;
+      if (isWash) {
+        this.spawnVfx({
+          kind: 'water_wave',
+          x: this.pl.x,
+          y: this.pl.y,
+          angle: ang,
+          radius: reachRadius,
+          color: '#2bc8f2',
+          secondary: '#e8fcff',
+          life: 0.28,
+          maxLife: 0.28,
+          style: 'water',
+        });
+        this.spawnBurst(en.x, en.y, '#72eaff', 9);
+      } else if (isZaori) {
+        this.spawnVfx({
+          kind: 'sword_slash',
+          x: this.pl.x,
+          y: this.pl.y,
+          angle: ang,
+          radius: reachRadius + 6,
+          color: '#12071d',
+          secondary: '#b84dff',
+          life: 0.3,
+          maxLife: 0.3,
+          style: 'demiurge',
+        });
+        this.spawnVfx({
+          kind: 'demiurge_aura',
+          x: en.x,
+          y: en.y,
+          angle: ang,
+          radius: 26,
+          color: '#12071d',
+          secondary: '#df94ff',
+          life: 0.26,
+          maxLife: 0.26,
+          style: 'demiurge',
+        });
+      } else {
+        this.spawnVfx({
+          kind: 'sword_slash',
+          x: this.pl.x,
+          y: this.pl.y,
+          angle: ang,
+          radius: reachRadius,
+          color: elemCol ?? (isZwei ? '#ffcf6b' : '#f2b866'),
+          secondary: isZwei ? '#ff7e42' : '#d6e4ff',
+          life: isZwei ? 0.28 : 0.23,
+          maxLife: isZwei ? 0.28 : 0.23,
+        });
+      }
       this.damageEnemy(en, stats.damage);
       if (dual) {
         this.spawnVfx({
@@ -3296,7 +3500,7 @@ export class TowerEngine {
         this.damageEnemy(en, stats.damage * 0.34);
       }
       if (weapon?.cleave !== false) {
-        const cleaveRad = isZwei ? 44 : 30;
+        const cleaveRad = isWash ? 54 : isZwei ? 44 : 30;
         const cleaveMult = isZwei ? 0.75 : 0.55;
         for (const other of [...this.enemies]) {
           if (other.id !== en.id && Math.hypot(other.x - en.x, other.y - en.y) < cleaveRad) {
@@ -3312,7 +3516,9 @@ export class TowerEngine {
     const stats = this.getStats();
     const weapon = this.equipped.weapon;
     const sock = getWeaponSocketModifiers(weapon);
-    const isCrit = forceCrit || Math.random() < stats.critChance;
+    const executeCrit =
+      !!weapon?.executeCritThreshold && en.maxHp > 0 && en.hp / en.maxHp < weapon.executeCritThreshold;
+    const isCrit = forceCrit || executeCrit || Math.random() < stats.critChance;
     const pierce = weapon?.armorPierce ?? 0;
     const effArmor = en.armor * (1 - pierce);
     const reduced = Math.max(2, rawDmg - effArmor * 0.55);
@@ -3326,8 +3532,52 @@ export class TowerEngine {
     en.lastSeenX = this.pl.x;
     en.lastSeenY = this.pl.y;
 
+    // Khan's Warhammer: visceral blood splatter VFX & lingering crimson pool decal
+    if (weapon?.transcendentId === 'khan_warhammer') {
+      const hitAng = Math.atan2(en.y - this.pl.y, en.x - this.pl.x);
+      this.spawnVfx({
+        kind: 'blood_splatter',
+        x: en.x,
+        y: en.y - 2,
+        angle: hitAng,
+        radius: isCrit ? 34 : 24,
+        color: '#c91435',
+        life: 0.34,
+        maxLife: 0.34,
+        style: 'blood',
+      });
+      this.spawnDecal({
+        kind: 'splatter',
+        x: en.x + Math.cos(hitAng) * 5,
+        y: en.y + Math.sin(hitAng) * 5,
+        radius: isCrit ? 14 : 9,
+        angle: hitAng,
+        color: isCrit ? '#a80c29' : '#8a1026',
+        life: 10,
+        maxLife: 10,
+      });
+      this.spawnBurst(en.x, en.y, '#d9163a', isCrit ? 14 : 7);
+    }
+
+    // Club and Spades / heavy knockback bonus (wall-safe, respects bosses)
+    if (weapon?.knockbackBonus && !en.isBoss && this.dungeon) {
+      const kbAng = Math.atan2(en.y - this.pl.y, en.x - this.pl.x);
+      const totalDist = weapon.knockbackBonus;
+      const steps = 4;
+      for (let s = 1; s <= steps; s++) {
+        const nx = en.x + Math.cos(kbAng) * (totalDist / steps);
+        const ny = en.y + Math.sin(kbAng) * (totalDist / steps);
+        if (isWorldWalkable(this.dungeon, nx, ny)) {
+          en.x = nx;
+          en.y = ny;
+        } else {
+          break;
+        }
+      }
+    }
+
     // Weapon Mastery XP from landing strikes with your equipped weapon (Patch 0.06)
-    this.addWeaponMasteryXp(isCrit ? 4 : 2);
+    this.addWeaponMasteryXp(isCrit ? 3 : 2);
 
     // Weapon trait procs: stun (mace / zweihander / light shield) & bleed (sabre / falchion / dagger)
     if (weapon?.stunChance && Math.random() < weapon.stunChance && !en.isBoss && en.stunTimer <= 0) {
@@ -3381,7 +3631,7 @@ export class TowerEngine {
         maxLife: 0.18,
       });
       this.shake(0.09, 2.2);
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.036);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.024);
       this.gamepad.rumble('critHit');
     } else {
       this.gamepad.rumble('lightHit');
@@ -3408,7 +3658,7 @@ export class TowerEngine {
     this.totalKills++;
     if (!en.isMimic && en.xp > 0) {
       this.addXp(en.xp);
-      const mBonus = en.isBoss ? 80 : en.isMiniBoss ? 50 : 12 + this.floor * 3;
+      const mBonus = en.isBoss ? 65 : en.isMiniBoss ? 42 : 10 + this.floor * 2;
       this.addWeaponMasteryXp(mBonus);
     }
     this.updateQuestProgress('kill_enemies', 1);
@@ -3428,11 +3678,11 @@ export class TowerEngine {
     const dist = Math.hypot(relX, en.y - this.pl.y);
     this.audio.sfxEnemyDie(relX, dist);
     if (en.isBoss || en.isMiniBoss) {
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.058);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.042);
       this.shake(0.32, 4.4);
       this.gamepad.rumble('bossKill');
     } else {
-      this.hitstopTimer = Math.max(this.hitstopTimer, 0.022);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.014);
       this.gamepad.rumble('kill');
     }
     const deathCol = en.isBoss
@@ -4328,10 +4578,34 @@ export class TowerEngine {
   }
 
   private spawnRing(x: number, y: number, maxRadius: number, color: string, maxLife: number): void {
-    this.rings.push({ x, y, radius: 4, maxRadius, color, life: maxLife, maxLife });
+    let col = color;
+    if (this.castingSkillVfx && this.equipped.weapon?.transcendentId === 'zaori_demiurge_blade') {
+      col = '#c45cff';
+    } else if (this.castingSkillVfx && this.equipped.weapon?.transcendentId === 'washing_pole') {
+      col = '#4de0ff';
+    }
+    this.rings.push({ x, y, radius: 4, maxRadius, color: col, life: maxLife, maxLife });
   }
 
   private spawnVfx(v: AttackVfx): void {
+    if (this.castingSkillVfx && this.equipped.weapon?.transcendentId === 'zaori_demiurge_blade') {
+      this.vfx.push({
+        ...v,
+        color: '#12071d',
+        secondary: '#c85cff',
+        style: 'demiurge',
+      });
+      return;
+    }
+    if (this.castingSkillVfx && this.equipped.weapon?.transcendentId === 'washing_pole' && !v.style) {
+      this.vfx.push({
+        ...v,
+        color: '#2bc8f2',
+        secondary: '#e8fcff',
+        style: 'water',
+      });
+      return;
+    }
     this.vfx.push(v);
   }
 
@@ -4371,80 +4645,89 @@ export class TowerEngine {
   private startLoop(): void {
     this.lastTs = performance.now();
     const tick = (ts: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
-      this.lastTs = ts;
-      this.worldTime += dt;
+      try {
+        const dt = Math.min(0.05, Math.max(0.001, (ts - this.lastTs) / 1000));
+        this.lastTs = ts;
+        this.worldTime += dt;
 
-      this.M.x = this.CAM.x + this.MS.x / this.Z;
-      this.M.y = this.CAM.y + this.MS.y / this.Z;
+        this.M.x = this.CAM.x + this.MS.x / this.Z;
+        this.M.y = this.CAM.y + this.MS.y / this.Z;
 
-      if (this.toastTimer > 0) {
-        this.toastTimer -= dt;
-        if (this.toastTimer <= 0) this.toast = null;
-      }
-      if (this.fullBagWarnCooldown > 0) {
-        this.fullBagWarnCooldown = Math.max(0, this.fullBagWarnCooldown - dt);
-      }
-      if (this.subtitleTimer > 0) {
-        this.subtitleTimer -= dt;
-        if (this.subtitleTimer <= 0) this.subtitle = null;
-      }
-      if (this.hurtVignette > 0) this.hurtVignette = Math.max(0, this.hurtVignette - dt * 2.2);
-
-      // Single-source-of-truth gamepad polling across every screen & menu
-      const gp = this.gamepad.poll(dt);
-      if (gp.connected !== this.gamepadConnected) {
-        this.gamepadConnected = gp.connected;
-        if (!gp.connected && this.activeInputDevice === 'gamepad') {
-          this.activeInputDevice = 'kbm';
+        if (this.toastTimer > 0) {
+          this.toastTimer -= dt;
+          if (this.toastTimer <= 0) this.toast = null;
         }
-        this.emit();
-      }
-      if (gp.connected) {
-        if (hasGamepadActivity(gp)) {
-          this.audio.unlock();
-          this.setInputDevice('gamepad');
+        if (this.fullBagWarnCooldown > 0) {
+          this.fullBagWarnCooldown = Math.max(0, this.fullBagWarnCooldown - dt);
         }
-        emitGamepadSample(gp, dt);
-      }
+        if (this.subtitleTimer > 0) {
+          this.subtitleTimer -= dt;
+          if (this.subtitleTimer <= 0) this.subtitle = null;
+        }
+        if (this.hurtVignette > 0) this.hurtVignette = Math.max(0, this.hurtVignette - dt * 2.2);
 
-      if (this.mode === 'loading') {
-        this.stepLoadingJob();
-      } else if (this.mode === 'play') {
-        this.runTimeSec += dt;
-        if (gp.connected) {
-          this.handlePlayGamepad(gp, dt);
-        }
-        if (this.hitstopTimer > 0) {
-          this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
-        } else {
-          this.update(dt);
-        }
-        this.camUpdate(dt);
-      } else if (this.mode === 'menu') {
-        this.updateMenuBackdrop(dt);
-      }
-
-      if (this.mode !== 'loading') {
-        this.draw();
-      }
-      if (this.mode === 'play' || this.mode === 'floorClear') {
-        this.miniMapTimer -= dt;
-        if (this.miniMapTimer <= 0) {
-          this.miniMapTimer = 0.08;
-          this.drawMiniMap();
-        }
-      }
-
-      if (this.mode !== 'loading') {
-        this.emitTimer += dt;
-        if (this.emitTimer >= 0.09) {
-          this.emitTimer = 0;
+        // Single-source-of-truth gamepad polling across every screen & menu
+        const gp = this.gamepad.poll(dt);
+        if (gp.connected !== this.gamepadConnected) {
+          this.gamepadConnected = gp.connected;
+          if (!gp.connected && this.activeInputDevice === 'gamepad') {
+            this.activeInputDevice = 'kbm';
+          }
           this.emit();
         }
-      }
+        if (gp.connected) {
+          if (hasGamepadActivity(gp)) {
+            this.audio.unlock();
+            this.setInputDevice('gamepad');
+          }
+          emitGamepadSample(gp, dt);
+        }
 
-      this.rafId = requestAnimationFrame(tick);
+        if (this.mode === 'loading') {
+          this.stepLoadingJob();
+        } else if (this.mode === 'play') {
+          this.runTimeSec += dt;
+          this.autoSaveTimer += dt;
+          if (this.autoSaveTimer >= 18) {
+            this.autoSaveTimer = 0;
+            this.saveRun();
+          }
+          if (gp.connected) {
+            this.handlePlayGamepad(gp, dt);
+          }
+          if (this.hitstopTimer > 0) {
+            this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
+          } else {
+            this.update(dt);
+          }
+          this.camUpdate(dt);
+        } else if (this.mode === 'menu') {
+          this.updateMenuBackdrop(dt);
+        }
+
+        if (this.mode !== 'loading') {
+          this.draw();
+        }
+        if (this.mode === 'play' || this.mode === 'floorClear') {
+          this.miniMapTimer -= dt;
+          if (this.miniMapTimer <= 0) {
+            this.miniMapTimer = 0.08;
+            this.drawMiniMap();
+          }
+        }
+
+        if (this.mode !== 'loading') {
+          this.emitTimer += dt;
+          if (this.emitTimer >= 0.15) {
+            this.emitTimer = 0;
+            this.emit();
+          }
+        }
+      } catch (err) {
+        console.error('Frame tick error:', err);
+      } finally {
+        this.rafId = requestAnimationFrame(tick);
+      }
     };
     this.rafId = requestAnimationFrame(tick);
   }
@@ -4635,9 +4918,8 @@ export class TowerEngine {
       if (Math.abs(gp.lx) > 0.06) this.pl.facing = gp.lx > 0 ? 1 : -1;
       this.pl.animTime += dt * (4 + gp.lMag * 4);
       this.pl.stridePhase += dt * (stats.moveSpeed * 0.105 * gp.lMag);
-      this.pl.speedRatio += (gp.lMag - this.pl.speedRatio) * Math.min(1, dt * 14);
-      revealFog(this.dungeon, this.pl.x, this.pl.y, 8);
-      if (this.cf) this.camCenter(0, true);
+      this.pl.speedRatio += (gp.lMag - this.pl.speedRatio) * (1 - Math.exp(-14 * dt));
+      this.maybeRevealFog(8);
     }
 
     // Right Stick: Smooth free camera movement + aim direction
@@ -4786,7 +5068,7 @@ export class TowerEngine {
           this.damageEnemy(en, this.pl.dashDmg);
         }
       }
-      revealFog(this.dungeon, this.pl.x, this.pl.y, 8);
+      this.maybeRevealFog(8);
     }
 
     // Target enemy chase & auto-attack (check LOS for ranged weapons!)
@@ -4800,14 +5082,19 @@ export class TowerEngine {
         const canSee = !eff.isRanged || hasLineOfSight(this.dungeon, this.pl.x, this.pl.y, target.x, target.y);
         if (d <= eff.range + target.size * 0.5 && canSee) {
           this.pl.path = [];
+          this.pathRepathTimer = 0;
           if (this.pl.attackTimer <= 0) this.performBasicAttack(target);
-        } else if (this.pl.path.length === 0 || Math.random() < 0.08) {
-          this.pl.path = findPath(this.dungeon, this.pl.x, this.pl.y, target.x, target.y);
+        } else {
+          this.pathRepathTimer -= dt;
+          if (this.pl.path.length === 0 || this.pathRepathTimer <= 0) {
+            this.pathRepathTimer = 0.22;
+            this.pl.path = findPath(this.dungeon, this.pl.x, this.pl.y, target.x, target.y);
+          }
         }
       }
     }
 
-    // Follow A* path with smooth grounded 16-bit stride cycle
+    // Follow A* path with smooth grounded 16-bit stride cycle & axis-separated wall sliding
     let movingThisFrame = false;
     if (this.pl.path.length > 0 && this.pl.dashTimer <= 0) {
       const next = this.pl.path[0];
@@ -4825,21 +5112,35 @@ export class TowerEngine {
           this.pl.x = nx;
           this.pl.y = ny;
         } else {
-          this.pl.path = [];
+          let moved = false;
+          if (Math.abs(nx - this.pl.x) > 0.01 && isWorldWalkable(this.dungeon, nx, this.pl.y)) {
+            this.pl.x = nx;
+            moved = true;
+          }
+          if (Math.abs(ny - this.pl.y) > 0.01 && isWorldWalkable(this.dungeon, this.pl.x, ny)) {
+            this.pl.y = ny;
+            moved = true;
+          }
+          if (!moved) {
+            this.pl.path = [];
+            movingThisFrame = false;
+          }
         }
-        if (Math.abs(dx) > 0.5) this.pl.facing = dx > 0 ? 1 : -1;
-        this.pl.animTime += dt * 7;
-        this.pl.stridePhase += dt * (stats.moveSpeed * 0.105);
-        this.pl.stepTimer -= dt;
-        if (this.pl.stepTimer <= 0) {
-          this.pl.stepTimer = 0.28;
-          this.audio.sfxStep();
+        if (movingThisFrame) {
+          if (Math.abs(dx) > 0.5) this.pl.facing = dx > 0 ? 1 : -1;
+          this.pl.animTime += dt * 7;
+          this.pl.stridePhase += dt * (stats.moveSpeed * 0.105);
+          this.pl.stepTimer -= dt;
+          if (this.pl.stepTimer <= 0) {
+            this.pl.stepTimer = 0.28;
+            this.audio.sfxStep();
+          }
+          this.maybeRevealFog(8);
         }
-        revealFog(this.dungeon, this.pl.x, this.pl.y, 8);
       }
     }
     const targetSpeedRatio = movingThisFrame ? 1 : 0;
-    this.pl.speedRatio += (targetSpeedRatio - this.pl.speedRatio) * Math.min(1, dt * 11);
+    this.pl.speedRatio += (targetSpeedRatio - this.pl.speedRatio) * (1 - Math.exp(-12 * dt));
 
     // Trap chest subtle periodic twitch tell (only ticks in live active region!)
     for (const c of this.dungeon.chests) {
@@ -4925,7 +5226,7 @@ export class TowerEngine {
     // Smooth real-time player velocity tracking for quadratic trajectory intercept AI (F6+)
     const rawVx = (this.pl.x - this.pl.lastX) / Math.max(0.001, dt);
     const rawVy = (this.pl.y - this.pl.lastY) / Math.max(0.001, dt);
-    const velLerp = Math.min(1, dt * 10);
+    const velLerp = 1 - Math.exp(-11 * dt);
     this.pl.vx += (rawVx - this.pl.vx) * velLerp;
     this.pl.vy += (rawVy - this.pl.vy) * velLerp;
     this.pl.lastX = this.pl.x;
@@ -4944,13 +5245,14 @@ export class TowerEngine {
     this.updateProjectiles(dt);
 
     // Update particles, rings, vfx, decals, texts
+    const pDamp = Math.exp(-5.0 * dt);
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
-      p.vx *= 0.92;
-      p.vy *= 0.92;
+      p.vx *= pDamp;
+      p.vy *= pDamp;
       if (p.life <= 0) this.particles.splice(i, 1);
     }
     for (let i = this.rings.length - 1; i >= 0; i--) {
@@ -4967,11 +5269,12 @@ export class TowerEngine {
       this.decals[i].life -= dt;
       if (this.decals[i].life <= 0) this.decals.splice(i, 1);
     }
+    const tDamp = Math.exp(-3.7 * dt);
     for (let i = this.texts.length - 1; i >= 0; i--) {
       const t = this.texts[i];
       t.life -= dt;
       t.y += t.vy * dt;
-      t.vy *= 0.94;
+      t.vy *= tDamp;
       if (t.life <= 0) this.texts.splice(i, 1);
     }
   }
@@ -5613,42 +5916,180 @@ export class TowerEngine {
       const hpRatio = en.hp / en.maxHp;
 
       // Terrifying multi-phase Boss transitions!
-      if (en.isMiniBoss && en.phase === 1 && hpRatio < 0.55) {
+      if (en.isMiniBoss && en.phase === 1 && hpRatio < 0.58) {
         en.phase = 2;
-        this.spawnVfx({ kind: 'war_cry', x: en.x, y: en.y, angle: 0, radius: 84, color: '#ff6e2b', life: 0.65, maxLife: 0.65 });
+        this.spawnVfx({ kind: 'war_cry', x: en.x, y: en.y, angle: 0, radius: 112, color: '#ff6e2b', life: 0.72, maxLife: 0.72 });
         this.audio.sfxBossWarn();
-        this.shake(0.32, 4.5);
+        this.shake(0.36, 5.2);
         this.showToast(`${en.name} ENRAGES — Phase II!`, '#ff6e2b');
         if (!en.summonDone) {
           en.summonDone = 1;
-          this.summonBossAdds(en, 'skeleton', 2);
+          this.summonBossAdds(en, 'iron_gaoler', 2);
         }
       }
-      if (en.isBoss && en.phase === 1 && hpRatio < 0.6) {
+      if (en.isBoss && en.phase === 1 && hpRatio < 0.65) {
         en.phase = 2;
-        this.spawnVfx({ kind: 'war_cry', x: en.x, y: en.y, angle: 0, radius: 96, color: '#df69ff', life: 0.7, maxLife: 0.7 });
+        this.spawnVfx({ kind: 'war_cry', x: en.x, y: en.y, angle: 0, radius: 126, color: '#df69ff', life: 0.75, maxLife: 0.75 });
         this.audio.sfxBossWarn();
-        this.shake(0.35, 5);
+        this.shake(0.4, 5.5);
         this.showToast(`${en.name} ascends to Phase II!`, '#df69ff');
         if (!en.summonDone) {
           en.summonDone = 1;
-          this.summonBossAdds(en, 'wraith', 2);
+          this.summonBossAdds(en, 'wraith', 3);
         }
       }
-      if (en.isBoss && en.phase === 2 && hpRatio < 0.28) {
+      if (en.isBoss && en.phase === 2 && hpRatio < 0.32) {
         en.phase = 3;
         this.bossEnragePulse = 1.0;
-        this.spawnVfx({ kind: 'war_cry', x: en.x, y: en.y, angle: 0, radius: 118, color: '#ff3b8e', life: 0.85, maxLife: 0.85 });
+        this.spawnVfx({ kind: 'war_cry', x: en.x, y: en.y, angle: 0, radius: 148, color: '#ff3b8e', life: 0.9, maxLife: 0.9 });
         this.audio.sfxBossWarn();
-        this.shake(0.5, 6.5);
+        this.shake(0.55, 7);
         this.showToast('CATACLYSM — Heilbrynn the Damned enters Phase III!', '#ff3b8e');
         if ((en.summonDone ?? 0) < 2) {
           en.summonDone = 2;
           this.summonBossAdds(en, 'blood_mage', 2);
+          this.summonBossAdds(en, 'abyssal_reaper', 1);
         }
       }
       if (en.isBoss && en.phase === 3) {
         this.bossEnragePulse = Math.max(this.bossEnragePulse, 0.45 + Math.sin(this.worldTime * 5) * 0.18);
+      }
+
+      // Tick independent staggered boss hazard telegraphs (Anvil Meteor Barrage / Sanctum Meteor Rain)
+      if (en.extraTelegraphs && en.extraTelegraphs.length > 0) {
+        for (let ti = en.extraTelegraphs.length - 1; ti >= 0; ti--) {
+          const et = en.extraTelegraphs[ti];
+          et.timer -= dt;
+          if (et.timer <= 0) {
+            en.extraTelegraphs.splice(ti, 1);
+            this.audio.sfxExplosion(et.x - this.pl.x, Math.hypot(et.x - this.pl.x, et.y - this.pl.y));
+            this.spawnVfx({
+              kind: en.isBoss ? 'fire_blast' : 'earthsplitter',
+              x: et.x,
+              y: et.y,
+              angle: 0,
+              radius: et.radius,
+              color: et.color,
+              life: 0.42,
+              maxLife: 0.42,
+            });
+            this.spawnDecal({
+              kind: 'scorch',
+              x: et.x,
+              y: et.y,
+              radius: et.radius * 0.72,
+              angle: Math.random() * 6,
+              color: et.color,
+              life: 8,
+              maxLife: 8,
+            });
+            this.shake(0.22, 3.8);
+            if (Math.hypot(this.pl.x - et.x, this.pl.y - et.y) <= et.radius) {
+              this.damagePlayer(en.damage * (et.damageMult ?? 1.28));
+            }
+          }
+        }
+      }
+
+      // Active sustained boss maneuvers (Colossus Charge, Furnace Whirlwind, Oblivion Soul Beam)
+      if (en.bossAction) {
+        const ba = en.bossAction;
+        ba.timer -= dt;
+        ba.tickTimer -= dt;
+        if (ba.kind === 'whirlwind') {
+          const chaseSpd = en.speed * (en.phase === 2 ? 1.55 : 1.38);
+          const ang = Math.atan2(dy, dx);
+          en.facing = dx >= 0 ? 1 : -1;
+          const nx = en.x + Math.cos(ang) * chaseSpd * dt;
+          const ny = en.y + Math.sin(ang) * chaseSpd * dt;
+          if (isWorldWalkable(this.dungeon, nx, en.y)) en.x = nx;
+          if (isWorldWalkable(this.dungeon, en.x, ny)) en.y = ny;
+          if (ba.tickTimer <= 0) {
+            ba.tickTimer = 0.25;
+            this.spawnVfx({
+              kind: 'whirlwind',
+              x: en.x,
+              y: en.y - 6,
+              angle: this.worldTime * 9,
+              radius: 76,
+              color: '#ff7e3a',
+              life: 0.24,
+              maxLife: 0.24,
+            });
+            this.shake(0.1, 2.4);
+            if (Math.hypot(this.pl.x - en.x, this.pl.y - en.y) <= 78) {
+              this.damagePlayer(en.damage * 0.62);
+            }
+            const sparkCount = en.phase === 2 ? 4 : 2;
+            for (let si = 0; si < sparkCount; si++) {
+              const sa = this.worldTime * 5 + (si * Math.PI * 2) / sparkCount;
+              this.projectiles.push({
+                id: eid('epr'),
+                fromPlayer: false,
+                x: en.x,
+                y: en.y,
+                vx: Math.cos(sa) * 142,
+                vy: Math.sin(sa) * 142,
+                radius: 4.5,
+                damage: en.damage * 0.64,
+                color: '#ff8a42',
+                life: 1.4,
+                maxLife: 1.4,
+                kind: 'fireball',
+              });
+            }
+          }
+        } else if (ba.kind === 'charge') {
+          const rushSpd = 330;
+          const nx = en.x + Math.cos(ba.angle) * rushSpd * dt;
+          const ny = en.y + Math.sin(ba.angle) * rushSpd * dt;
+          let hitWall = false;
+          if (isWorldWalkable(this.dungeon, nx, ny)) {
+            en.x = nx;
+            en.y = ny;
+          } else {
+            hitWall = true;
+          }
+          if (ba.tickTimer <= 0) {
+            ba.tickTimer = 0.08;
+            this.spawnDecal({ kind: 'scorch', x: en.x, y: en.y, radius: 18, angle: ba.angle, color: '#ff6e2b', life: 6, maxLife: 6 });
+            this.spawnBurst(en.x, en.y, '#ff8e3a', 6);
+            if (Math.hypot(this.pl.x - en.x, this.pl.y - en.y) <= en.size * 0.95) {
+              this.damagePlayer(en.damage * 1.48);
+              ba.timer = 0;
+              this.spawnVfx({ kind: 'mace_slam', x: this.pl.x, y: this.pl.y, angle: ba.angle, radius: 46, color: '#ff6e2b', life: 0.34, maxLife: 0.34 });
+              this.shake(0.28, 4.8);
+            }
+          }
+          if (hitWall) {
+            ba.timer = 0;
+            this.audio.sfxExplosion(en.x - this.pl.x, dist);
+            this.spawnVfx({ kind: 'earthsplitter', x: en.x, y: en.y, angle: 0, radius: 64, color: '#ff7e3a', life: 0.42, maxLife: 0.42 });
+            this.shake(0.26, 4.5);
+          }
+        } else if (ba.kind === 'beam') {
+          if (ba.tickTimer <= 0) {
+            ba.tickTimer = 0.16;
+            const bx2 = en.x + Math.cos(ba.angle) * 340;
+            const by2 = en.y + Math.sin(ba.angle) * 340;
+            const segDx = bx2 - en.x;
+            const segDy = by2 - en.y;
+            const len2 = segDx * segDx + segDy * segDy;
+            const proj = len2 > 0 ? clamp(((this.pl.x - en.x) * segDx + (this.pl.y - en.y) * segDy) / len2, 0, 1) : 0;
+            const px = en.x + proj * segDx;
+            const py = en.y + proj * segDy;
+            if (Math.hypot(this.pl.x - px, this.pl.y - py) <= 20) {
+              this.damagePlayer(en.damage * 0.56);
+            }
+            this.spawnBurst(en.x + Math.cos(ba.angle) * 28, en.y + Math.sin(ba.angle) * 28, '#ff48b0', 4);
+          }
+        }
+
+        if (ba.timer <= 0) {
+          en.bossAction = undefined;
+          en.bossCastName = undefined;
+        }
+        continue;
       }
 
       if (en.telegraph) {
@@ -5656,41 +6097,180 @@ export class TowerEngine {
         if (en.telegraph.timer <= 0) {
           const tg = en.telegraph;
           en.telegraph = undefined;
-          this.audio.sfxExplosion(tg.x - this.pl.x, Math.hypot(tg.x - this.pl.x, tg.y - this.pl.y));
-          this.spawnVfx({
-            kind: 'earthsplitter',
-            x: tg.x,
-            y: tg.y,
-            angle: 0,
-            radius: tg.radius,
-            color: en.isBoss ? (en.phase === 3 ? '#ff3b8e' : '#df69ff') : '#ff6e2b',
-            life: 0.48,
-            maxLife: 0.48,
-          });
-          this.spawnDecal({ kind: 'crack', x: tg.x, y: tg.y, radius: tg.radius * 0.82, angle: Math.random() * 6, color: en.isBoss ? '#c94dff' : '#d97a32', life: 10, maxLife: 10 });
-          this.shake(0.24, 4.2);
-          if (Math.hypot(this.pl.x - tg.x, this.pl.y - tg.y) <= tg.radius) {
-            this.damagePlayer(en.damage * (en.phase === 3 ? 1.55 : 1.38));
-          }
-          // Phase 2 Iron Warden shockwave ring on slam impact!
-          if (en.isMiniBoss && en.phase === 2) {
-            const count = 10;
-            for (let i = 0; i < count; i++) {
-              const a = (i / count) * Math.PI * 2 + this.worldTime * 0.5;
+          if (tg.type === 'charge') {
+            en.bossAction = {
+              kind: 'charge',
+              timer: 0.58,
+              duration: 0.58,
+              angle: tg.angle ?? Math.atan2(tg.y - en.y, tg.x - en.x),
+              tx: tg.tx ?? tg.x,
+              ty: tg.ty ?? tg.y,
+              tickTimer: 0,
+            };
+            this.audio.sfxBossWarn();
+          } else if (tg.type === 'beam') {
+            en.bossAction = {
+              kind: 'beam',
+              timer: en.phase === 3 ? 0.95 : 0.78,
+              duration: en.phase === 3 ? 0.95 : 0.78,
+              angle: tg.angle ?? Math.atan2(tg.y - en.y, tg.x - en.x),
+              tx: tg.tx ?? tg.x,
+              ty: tg.ty ?? tg.y,
+              tickTimer: 0,
+            };
+            this.audio.sfxExplosion(en.x - this.pl.x, dist);
+            this.shake(0.32, 4.6);
+          } else if (tg.type === 'cleave') {
+            en.bossCastName = undefined;
+            const cAng = tg.angle ?? Math.atan2(dy, dx);
+            this.audio.sfxExplosion(en.x - this.pl.x, dist);
+            this.spawnVfx({
+              kind: 'sword_slash',
+              x: en.x,
+              y: en.y,
+              angle: cAng,
+              radius: tg.radius,
+              color: '#ff6e2b',
+              secondary: '#ffd27d',
+              life: 0.36,
+              maxLife: 0.36,
+            });
+            this.shake(0.28, 4.8);
+            const pDist = Math.hypot(this.pl.x - en.x, this.pl.y - en.y);
+            const pAng = Math.atan2(this.pl.y - en.y, this.pl.x - en.x);
+            let diff = pAng - cAng;
+            while (diff > Math.PI) diff -= Math.PI * 2;
+            while (diff < -Math.PI) diff += Math.PI * 2;
+            if (pDist <= tg.radius && Math.abs(diff) <= 1.15) {
+              this.damagePlayer(en.damage * 1.62);
+            }
+            for (const off of [-0.45, -0.22, 0, 0.22, 0.45]) {
+              const fa = cAng + off;
+              this.projectiles.push({
+                id: eid('epr'),
+                fromPlayer: false,
+                x: en.x,
+                y: en.y,
+                vx: Math.cos(fa) * 165,
+                vy: Math.sin(fa) * 165,
+                radius: 5,
+                damage: en.damage * 0.8,
+                color: '#ff8a3a',
+                life: 1.5,
+                maxLife: 1.5,
+                kind: 'fireball',
+              });
+            }
+          } else if (tg.type === 'blink') {
+            en.bossCastName = undefined;
+            const oldX = en.x;
+            const oldY = en.y;
+            const destX = tg.tx ?? tg.x;
+            const destY = tg.ty ?? tg.y;
+            if (isWorldWalkable(this.dungeon, destX, destY)) {
+              en.x = destX;
+              en.y = destY;
+            }
+            this.spawnVfx({
+              kind: 'blink_tether',
+              x: oldX,
+              y: oldY,
+              x2: en.x,
+              y2: en.y,
+              angle: 0,
+              radius: 26,
+              color: en.phase === 3 ? '#ff3b8e' : '#df69ff',
+              life: 0.4,
+              maxLife: 0.4,
+            });
+            this.spawnVfx({
+              kind: 'war_cry',
+              x: en.x,
+              y: en.y,
+              angle: 0,
+              radius: tg.radius,
+              color: '#df69ff',
+              life: 0.5,
+              maxLife: 0.5,
+            });
+            this.audio.sfxExplosion(en.x - this.pl.x, Math.hypot(en.x - this.pl.x, en.y - this.pl.y));
+            this.shake(0.3, 4.6);
+            if (Math.hypot(this.pl.x - en.x, this.pl.y - en.y) <= tg.radius) {
+              this.damagePlayer(en.damage * 1.42);
+            }
+          } else if (tg.type === 'doom_ring') {
+            en.bossCastName = undefined;
+            this.audio.sfxExplosion(tg.x - this.pl.x, Math.hypot(tg.x - this.pl.x, tg.y - this.pl.y));
+            this.spawnVfx({
+              kind: 'frost_nova',
+              x: tg.x,
+              y: tg.y,
+              angle: 0,
+              radius: tg.radius,
+              color: en.phase === 3 ? '#ff3b8e' : '#c94dff',
+              life: 0.55,
+              maxLife: 0.55,
+            });
+            this.shake(0.32, 5);
+            if (Math.hypot(this.pl.x - tg.x, this.pl.y - tg.y) <= tg.radius) {
+              this.damagePlayer(en.damage * 1.55);
+            }
+            const ringCount = en.phase === 3 ? 16 : 12;
+            for (let ri = 0; ri < ringCount; ri++) {
+              const a = (ri / ringCount) * Math.PI * 2;
               this.projectiles.push({
                 id: eid('epr'),
                 fromPlayer: false,
                 x: tg.x,
                 y: tg.y,
-                vx: Math.cos(a) * 145,
-                vy: Math.sin(a) * 145,
-                radius: 4,
-                damage: en.damage * 0.72,
-                color: '#ff7e3a',
-                life: 1.6,
-                maxLife: 1.6,
-                kind: 'fireball',
+                vx: Math.cos(a) * 150,
+                vy: Math.sin(a) * 150,
+                radius: 5,
+                damage: en.damage * 0.85,
+                color: '#d966ff',
+                life: 2.1,
+                maxLife: 2.1,
+                kind: 'void',
               });
+            }
+          } else {
+            en.bossCastName = undefined;
+            this.audio.sfxExplosion(tg.x - this.pl.x, Math.hypot(tg.x - this.pl.x, tg.y - this.pl.y));
+            this.spawnVfx({
+              kind: 'earthsplitter',
+              x: tg.x,
+              y: tg.y,
+              angle: 0,
+              radius: tg.radius,
+              color: en.isBoss ? (en.phase === 3 ? '#ff3b8e' : '#df69ff') : '#ff6e2b',
+              life: 0.52,
+              maxLife: 0.52,
+            });
+            this.spawnDecal({ kind: 'crack', x: tg.x, y: tg.y, radius: tg.radius * 0.84, angle: Math.random() * 6, color: en.isBoss ? '#c94dff' : '#d97a32', life: 10, maxLife: 10 });
+            this.shake(0.28, 4.8);
+            if (Math.hypot(this.pl.x - tg.x, this.pl.y - tg.y) <= tg.radius) {
+              this.damagePlayer(en.damage * (en.phase === 3 ? 1.62 : 1.44));
+            }
+            // Phase 2 Iron Warden & Phase 2+ Heilbrynn shockwave ring on slam impact!
+            if ((en.isMiniBoss && en.phase === 2) || (en.isBoss && en.phase >= 2)) {
+              const count = en.isBoss ? (en.phase === 3 ? 14 : 10) : 12;
+              for (let i = 0; i < count; i++) {
+                const a = (i / count) * Math.PI * 2 + this.worldTime * 0.5;
+                this.projectiles.push({
+                  id: eid('epr'),
+                  fromPlayer: false,
+                  x: tg.x,
+                  y: tg.y,
+                  vx: Math.cos(a) * 155,
+                  vy: Math.sin(a) * 155,
+                  radius: 4.5,
+                  damage: en.damage * 0.78,
+                  color: en.isBoss ? '#ff4fb8' : '#ff7e3a',
+                  life: 1.75,
+                  maxLife: 1.75,
+                  kind: en.isBoss ? 'void' : 'fireball',
+                });
+              }
             }
           }
         }
@@ -5699,39 +6279,33 @@ export class TowerEngine {
 
       if (Math.abs(dx) > 1) en.facing = dx > 0 ? 1 : -1;
 
-      // Brutal multi-phase Boss special attacks
+      // Brutal multi-phase Boss skill rotations
       if ((en.isBoss || en.isMiniBoss) && en.hasVision) {
         en.specialTimer -= dt;
         if (en.specialTimer <= 0) {
-          en.specialTimer = en.phase === 3 ? 1.95 : en.phase === 2 ? 2.65 : 3.7;
+          const skillIdx = en.bossSkillIndex ?? 0;
           if (en.isBoss) {
-            const roll = Math.random();
-            if (roll < 0.38) {
-              const count = en.phase === 3 ? 18 : en.phase === 2 ? 15 : 10;
-              const spd = en.phase === 3 ? 148 : 132;
+            en.bossSkillIndex = (skillIdx + 1) % 8;
+            en.specialTimer = en.phase === 3 ? 1.55 : en.phase === 2 ? 2.1 : 2.8;
+            if (skillIdx === 0) {
+              // 1. Abyssal Cataclysm
+              en.bossCastName = 'Abyssal Cataclysm';
+              const lead = this.computeLeadAim(en.x, en.y, 170, 0.9);
+              en.telegraph = {
+                type: 'slam',
+                x: en.phase >= 2 ? lead.tx : this.pl.x,
+                y: en.phase >= 2 ? lead.ty : this.pl.y,
+                radius: en.phase === 3 ? 96 : 80,
+                timer: en.phase === 3 ? 0.68 : 0.82,
+                duration: en.phase === 3 ? 0.68 : 0.82,
+              };
+            } else if (skillIdx === 1) {
+              // 2. Void Blossom Spiral
+              en.bossCastName = 'Void Blossom Spiral';
+              const count = en.phase === 3 ? 26 : en.phase === 2 ? 20 : 14;
+              const spd = en.phase === 3 ? 156 : 138;
               for (let i = 0; i < count; i++) {
-                const a = (i / count) * Math.PI * 2 + this.worldTime * (en.phase === 3 ? 1.8 : 0.7);
-                this.projectiles.push({
-                  id: eid('epr'),
-                  fromPlayer: false,
-                  x: en.x,
-                  y: en.y,
-                  vx: Math.cos(a) * spd,
-                  vy: Math.sin(a) * spd,
-                  radius: 4.5,
-                  damage: en.damage * 0.85,
-                  color: en.phase === 3 ? '#ff3b8e' : '#df69ff',
-                  life: 2.3,
-                  maxLife: 2.3,
-                  kind: 'void',
-                });
-              }
-            } else if (roll < 0.7) {
-              const spd = 192;
-              const lead = this.computeLeadAim(en.x, en.y, spd, 1.0);
-              en.aimGlint = { tx: lead.tx, ty: lead.ty, timer: 0.38, duration: 0.38, color: '#ff3b8e' };
-              for (const offset of [-0.16, 0, 0.16]) {
-                const a = lead.angle + offset;
+                const a = (i / count) * Math.PI * 2 + this.worldTime * 1.4;
                 this.projectiles.push({
                   id: eid('epr'),
                   fromPlayer: false,
@@ -5740,35 +6314,264 @@ export class TowerEngine {
                   vx: Math.cos(a) * spd,
                   vy: Math.sin(a) * spd,
                   radius: 5,
-                  damage: en.damage * 0.95,
+                  damage: en.damage * 0.88,
+                  color: en.phase === 3 ? '#ff3b8e' : '#df69ff',
+                  life: 2.5,
+                  maxLife: 2.5,
+                  kind: 'void',
+                });
+              }
+              if (en.phase === 3) {
+                for (let i = 0; i < 14; i++) {
+                  const a = (i / 14) * Math.PI * 2 - this.worldTime * 1.1;
+                  this.projectiles.push({
+                    id: eid('epr'),
+                    fromPlayer: false,
+                    x: en.x,
+                    y: en.y,
+                    vx: Math.cos(a) * 116,
+                    vy: Math.sin(a) * 116,
+                    radius: 4.8,
+                    damage: en.damage * 0.82,
+                    color: '#a84dff',
+                    life: 2.7,
+                    maxLife: 2.7,
+                    kind: 'void',
+                  });
+                }
+              }
+              this.audio.sfxCast(en.x - this.pl.x, dist);
+              en.bossCastName = undefined;
+            } else if (skillIdx === 2) {
+              // 3. Sovereign Judgment Fan
+              const spd = 212;
+              const lead = this.computeLeadAim(en.x, en.y, spd, 1.0);
+              en.aimGlint = { tx: lead.tx, ty: lead.ty, timer: 0.42, duration: 0.42, color: '#ff3b8e' };
+              const offsets = en.phase === 3 ? [-0.34, -0.22, -0.11, 0, 0.11, 0.22, 0.34] : [-0.24, -0.12, 0, 0.12, 0.24];
+              for (const offset of offsets) {
+                const a = lead.angle + offset;
+                this.projectiles.push({
+                  id: eid('epr'),
+                  fromPlayer: false,
+                  x: en.x,
+                  y: en.y,
+                  vx: Math.cos(a) * spd,
+                  vy: Math.sin(a) * spd,
+                  radius: 5.5,
+                  damage: en.damage * 0.96,
                   color: '#ff52a8',
-                  life: 1.9,
-                  maxLife: 1.9,
+                  life: 2.1,
+                  maxLife: 2.1,
                   kind: 'void',
                 });
               }
               this.audio.sfxCast(en.x - this.pl.x, dist);
-            } else {
-              const lead = this.computeLeadAim(en.x, en.y, 160, 0.85);
+            } else if (skillIdx === 3) {
+              // 4. Sanctum Meteor Rain
+              en.extraTelegraphs = en.extraTelegraphs ?? [];
+              const meteorCount = en.phase === 3 ? 6 : en.phase === 2 ? 5 : 4;
+              for (let mi = 0; mi < meteorCount; mi++) {
+                const mx = clamp(this.pl.x + (Math.random() - 0.5) * 140, 24, WORLD_W - 24);
+                const my = clamp(this.pl.y + (Math.random() - 0.5) * 140, 24, WORLD_H - 24);
+                const dur = 0.72 + mi * 0.22;
+                en.extraTelegraphs.push({
+                  kind: 'meteor',
+                  x: mx,
+                  y: my,
+                  radius: en.phase === 3 ? 52 : 44,
+                  timer: dur,
+                  duration: dur,
+                  color: en.phase === 3 ? '#ff3b8e' : '#c95cf5',
+                  damageMult: 1.25,
+                });
+              }
+              this.audio.sfxBossWarn();
+            } else if (skillIdx === 4) {
+              // 5. Oblivion Soul Beam
+              en.bossCastName = 'Oblivion Soul Beam';
+              const lead = this.computeLeadAim(en.x, en.y, 400, 0.7);
               en.telegraph = {
-                type: 'slam',
-                x: en.phase >= 2 ? lead.tx : this.pl.x,
-                y: en.phase >= 2 ? lead.ty : this.pl.y,
-                radius: en.phase === 3 ? 62 : 52,
+                type: 'beam',
+                x: en.x,
+                y: en.y,
+                tx: lead.tx,
+                ty: lead.ty,
+                angle: lead.angle,
+                radius: 340,
+                timer: en.phase === 3 ? 0.68 : 0.82,
+                duration: en.phase === 3 ? 0.68 : 0.82,
+              };
+              this.audio.sfxBossWarn();
+            } else if (skillIdx === 5) {
+              // 6. Sanctum Blink Shatter
+              const flankAng = Math.atan2(dy, dx) + (Math.random() < 0.5 ? 1.4 : -1.4);
+              const bx = clamp(this.pl.x + Math.cos(flankAng) * 78, 32, WORLD_W - 32);
+              const by = clamp(this.pl.y + Math.sin(flankAng) * 78, 32, WORLD_H - 32);
+              if (isWorldWalkable(this.dungeon, bx, by)) {
+                en.bossCastName = 'Sanctum Blink Shatter';
+                en.telegraph = {
+                  type: 'blink',
+                  x: en.x,
+                  y: en.y,
+                  tx: bx,
+                  ty: by,
+                  radius: 92,
+                  timer: 0.62,
+                  duration: 0.62,
+                };
+              } else {
+                en.bossCastName = 'Ring of Damnation';
+                en.telegraph = {
+                  type: 'doom_ring',
+                  x: en.x,
+                  y: en.y,
+                  radius: 104,
+                  timer: 0.78,
+                  duration: 0.78,
+                };
+              }
+            } else if (skillIdx === 6) {
+              // 7. Ring of Damnation
+              en.bossCastName = 'Ring of Damnation';
+              en.telegraph = {
+                type: 'doom_ring',
+                x: this.pl.x,
+                y: this.pl.y,
+                radius: en.phase === 3 ? 112 : 98,
                 timer: en.phase === 3 ? 0.72 : 0.85,
                 duration: en.phase === 3 ? 0.72 : 0.85,
               };
+              this.audio.sfxBossWarn();
+            } else {
+              // 8. Sovereign Legion Summon + Void Pulse
+              const activeAdds = this.enemies.filter((e) => !e.isBoss && !e.isMiniBoss).length;
+              if (activeAdds < 5) {
+                this.summonBossAdds(en, en.phase === 3 ? 'abyssal_reaper' : 'wraith', 2);
+              }
+              this.spawnVfx({ kind: 'war_cry', x: en.x, y: en.y, angle: 0, radius: 110, color: '#df69ff', life: 0.55, maxLife: 0.55 });
+              this.audio.sfxBossWarn();
+              for (let i = 0; i < 12; i++) {
+                const a = (i / 12) * Math.PI * 2;
+                this.projectiles.push({
+                  id: eid('epr'),
+                  fromPlayer: false,
+                  x: en.x,
+                  y: en.y,
+                  vx: Math.cos(a) * 145,
+                  vy: Math.sin(a) * 145,
+                  radius: 4.8,
+                  damage: en.damage * 0.82,
+                  color: '#c95cf5',
+                  life: 2.0,
+                  maxLife: 2.0,
+                  kind: 'void',
+                });
+              }
             }
           } else {
-            const lead = this.computeLeadAim(en.x, en.y, 150, 0.65);
-            en.telegraph = {
-              type: 'slam',
-              x: en.phase === 2 ? lead.tx : this.pl.x,
-              y: en.phase === 2 ? lead.ty : this.pl.y,
-              radius: en.phase === 2 ? 52 : 44,
-              timer: en.phase === 2 ? 0.76 : 0.88,
-              duration: en.phase === 2 ? 0.76 : 0.88,
-            };
+            // IRON WARDEN (6-Skill Boss Rotation)
+            en.bossSkillIndex = (skillIdx + 1) % 6;
+            en.specialTimer = en.phase === 2 ? 2.15 : 2.95;
+            if (skillIdx === 0) {
+              // 1. Molten Earthsplitter
+              en.bossCastName = 'Molten Earthsplitter';
+              const lead = this.computeLeadAim(en.x, en.y, 160, 0.75);
+              en.telegraph = {
+                type: 'slam',
+                x: en.phase === 2 ? lead.tx : this.pl.x,
+                y: en.phase === 2 ? lead.ty : this.pl.y,
+                radius: en.phase === 2 ? 82 : 68,
+                timer: en.phase === 2 ? 0.7 : 0.84,
+                duration: en.phase === 2 ? 0.7 : 0.84,
+              };
+            } else if (skillIdx === 1) {
+              // 2. Colossus Charge
+              en.bossCastName = 'Colossus Charge';
+              const cAng = Math.atan2(dy, dx);
+              en.telegraph = {
+                type: 'charge',
+                x: en.x,
+                y: en.y,
+                tx: en.x + Math.cos(cAng) * 185,
+                ty: en.y + Math.sin(cAng) * 185,
+                angle: cAng,
+                radius: 36,
+                timer: 0.65,
+                duration: 0.65,
+              };
+              this.audio.sfxBossWarn();
+            } else if (skillIdx === 2) {
+              // 3. Ironbreaker Cleave
+              en.bossCastName = 'Ironbreaker Cleave';
+              en.telegraph = {
+                type: 'cleave',
+                x: en.x,
+                y: en.y,
+                angle: Math.atan2(dy, dx),
+                radius: en.phase === 2 ? 104 : 92,
+                timer: 0.68,
+                duration: 0.68,
+              };
+              this.audio.sfxBossWarn();
+            } else if (skillIdx === 3) {
+              // 4. Furnace Whirlwind
+              en.bossCastName = 'Furnace Whirlwind';
+              en.bossAction = {
+                kind: 'whirlwind',
+                timer: en.phase === 2 ? 1.9 : 1.55,
+                duration: en.phase === 2 ? 1.9 : 1.55,
+                angle: 0,
+                tx: this.pl.x,
+                ty: this.pl.y,
+                tickTimer: 0,
+              };
+              this.audio.sfxBossWarn();
+            } else if (skillIdx === 4) {
+              // 5. Anvil Meteor Barrage
+              en.extraTelegraphs = en.extraTelegraphs ?? [];
+              const count = en.phase === 2 ? 4 : 3;
+              for (let mi = 0; mi < count; mi++) {
+                const mx = clamp(this.pl.x + (Math.random() - 0.5) * 120, 24, WORLD_W - 24);
+                const my = clamp(this.pl.y + (Math.random() - 0.5) * 120, 24, WORLD_H - 24);
+                const dur = 0.72 + mi * 0.24;
+                en.extraTelegraphs.push({
+                  kind: 'meteor',
+                  x: mx,
+                  y: my,
+                  radius: 48,
+                  timer: dur,
+                  duration: dur,
+                  color: '#ff7e3a',
+                  damageMult: 1.32,
+                });
+              }
+              this.audio.sfxBossWarn();
+            } else {
+              // 6. Siege Mortar & Reinforcements
+              const cAng = Math.atan2(dy, dx);
+              const offsets = en.phase === 2 ? [-0.42, -0.28, -0.14, 0, 0.14, 0.28, 0.42] : [-0.3, -0.15, 0, 0.15, 0.3];
+              for (const off of offsets) {
+                const a = cAng + off;
+                this.projectiles.push({
+                  id: eid('epr'),
+                  fromPlayer: false,
+                  x: en.x,
+                  y: en.y,
+                  vx: Math.cos(a) * 168,
+                  vy: Math.sin(a) * 168,
+                  radius: 5.5,
+                  damage: en.damage * 0.88,
+                  color: '#ff7e3a',
+                  life: 1.9,
+                  maxLife: 1.9,
+                  kind: 'fireball',
+                });
+              }
+              if (en.phase === 2 && this.enemies.filter((e) => !e.isBoss && !e.isMiniBoss).length < 4) {
+                this.summonBossAdds(en, 'hound', 2);
+              }
+              this.audio.sfxCast(en.x - this.pl.x, dist);
+            }
           }
           continue;
         }
@@ -5801,7 +6604,7 @@ export class TowerEngine {
         }
       }
 
-      if (dist <= en.range + 6 && en.hasVision && en.attackTimer <= 0) {
+      if (dist <= en.range + (en.isMiniBoss ? 14 : 6) && en.hasVision && en.attackTimer <= 0) {
         en.attackTimer = en.attackCd * (en.phase === 3 ? 0.68 : en.phase === 2 ? 0.78 : 1);
         let ang = Math.atan2(dy, dx);
         if (en.isRanged) {
@@ -5812,7 +6615,7 @@ export class TowerEngine {
               : en.templateId === 'blood_mage'
               ? 182 + post5 * 6
               : en.isBoss
-              ? 188
+              ? 198
               : 148 + post5 * 7;
 
           // After Floor 5 (and for Heilbrynn the Damned), advanced ranged creeps solve the quadratic intercept equation to lead shots!
@@ -5832,35 +6635,39 @@ export class TowerEngine {
 
           this.spawnVfx({
             kind: 'muzzle_flash',
-            x: en.x + Math.cos(ang) * 9,
-            y: en.y + Math.sin(ang) * 9,
+            x: en.x + Math.cos(ang) * 14,
+            y: en.y + Math.sin(ang) * 14,
             angle: ang,
-            radius: en.isBoss ? 14 : 9,
+            radius: en.isBoss ? 20 : 9,
             color: en.projColor,
             life: 0.16,
             maxLife: 0.16,
           });
-          this.projectiles.push({
-            id: eid('epr'),
-            fromPlayer: false,
-            x: en.x,
-            y: en.y,
-            vx: Math.cos(ang) * projSpeed,
-            vy: Math.sin(ang) * projSpeed,
-            radius: en.isBoss ? 4.8 : en.templateId === 'blood_mage' ? 4.4 : 4,
-            damage: en.damage,
-            color: en.projColor,
-            life: 1.9,
-            maxLife: 1.9,
-            kind:
-              en.templateId === 'goblin' || en.templateId === 'bone_archer'
-                ? 'arrow'
-                : en.templateId === 'blood_mage'
-                ? 'fireball'
-                : en.templateId === 'frost_lich'
-                ? 'frost'
-                : 'void',
-          });
+          const bossSpread = en.isBoss && en.phase >= 2 ? [-0.14, 0, 0.14] : [0];
+          for (const off of bossSpread) {
+            const shotAng = ang + off;
+            this.projectiles.push({
+              id: eid('epr'),
+              fromPlayer: false,
+              x: en.x,
+              y: en.y,
+              vx: Math.cos(shotAng) * projSpeed,
+              vy: Math.sin(shotAng) * projSpeed,
+              radius: en.isBoss ? 5.5 : en.templateId === 'blood_mage' ? 4.4 : 4,
+              damage: en.damage,
+              color: en.projColor,
+              life: 2.0,
+              maxLife: 2.0,
+              kind:
+                en.templateId === 'goblin' || en.templateId === 'bone_archer'
+                  ? 'arrow'
+                  : en.templateId === 'blood_mage'
+                  ? 'fireball'
+                  : en.templateId === 'frost_lich'
+                  ? 'frost'
+                  : 'void',
+            });
+          }
           this.audio.sfxCast(en.x - this.pl.x, dist);
         } else {
           if (en.isMimic) {
@@ -5868,7 +6675,7 @@ export class TowerEngine {
           } else if (en.templateId === 'slime' || en.templateId === 'spore_cap') {
             this.spawnVfx({ kind: 'acid_splash', x: this.pl.x, y: this.pl.y, angle: ang, radius: 16, color: '#5ec97e', life: 0.28, maxLife: 0.28 });
           } else if (en.templateId === 'golem' || en.templateId === 'iron_warden') {
-            this.spawnVfx({ kind: 'mace_slam', x: this.pl.x, y: this.pl.y, angle: ang, radius: en.isMiniBoss ? 36 : 24, color: en.isMiniBoss ? '#ff7e3a' : '#d9a46b', life: 0.3, maxLife: 0.3 });
+            this.spawnVfx({ kind: 'mace_slam', x: this.pl.x, y: this.pl.y, angle: ang, radius: en.isMiniBoss ? 62 : 24, color: en.isMiniBoss ? '#ff7e3a' : '#d9a46b', life: 0.34, maxLife: 0.34 });
           } else if (en.templateId === 'ash_stalker') {
             this.spawnVfx({ kind: 'dagger_cross', x: this.pl.x, y: this.pl.y, angle: ang, radius: 17, color: '#ff527d', life: 0.22, maxLife: 0.22 });
           } else {
@@ -5979,7 +6786,9 @@ export class TowerEngine {
       if (p.fromPlayer) {
         let hit = false;
         for (const en of [...this.enemies]) {
-          if (Math.hypot(en.x - p.x, en.y - p.y) <= en.size + p.radius) {
+          const dFeet = Math.hypot(en.x - p.x, en.y - p.y);
+          const dTorso = en.isBoss || en.isMiniBoss ? Math.hypot(en.x - p.x, en.y - en.size * 0.68 - p.y) : dFeet;
+          if (Math.min(dFeet, dTorso) <= en.size + p.radius) {
             hit = true;
             if (p.aoe) {
               this.triggerProjectileAoe(p);
@@ -6138,22 +6947,137 @@ export class TowerEngine {
         x.fill();
         x.restore();
       }
+      if (en.extraTelegraphs && en.extraTelegraphs.length > 0) {
+        for (const et of en.extraTelegraphs) {
+          const pct = clamp(1 - et.timer / et.duration, 0, 1);
+          x.save();
+          x.fillStyle = `${et.color}30`;
+          x.beginPath();
+          x.arc(et.x, et.y, et.radius, 0, Math.PI * 2);
+          x.fill();
+          x.strokeStyle = et.color;
+          x.lineWidth = 1.6;
+          x.beginPath();
+          x.arc(et.x, et.y, et.radius * pct, 0, Math.PI * 2);
+          x.stroke();
+          x.restore();
+        }
+      }
+      if (en.bossAction?.kind === 'beam') {
+        const ba = en.bossAction;
+        const bx2 = en.x + Math.cos(ba.angle) * 340;
+        const by2 = en.y + Math.sin(ba.angle) * 340;
+        x.save();
+        x.strokeStyle = 'rgba(255,59,168,0.45)';
+        x.lineWidth = 24 + Math.sin(this.worldTime * 36) * 4;
+        x.lineCap = 'round';
+        x.beginPath();
+        x.moveTo(en.x, en.y - 16);
+        x.lineTo(bx2, by2);
+        x.stroke();
+        x.strokeStyle = '#ff9ee2';
+        x.lineWidth = 9;
+        x.beginPath();
+        x.moveTo(en.x, en.y - 16);
+        x.lineTo(bx2, by2);
+        x.stroke();
+        x.strokeStyle = '#ffffff';
+        x.lineWidth = 3.5;
+        x.beginPath();
+        x.moveTo(en.x, en.y - 16);
+        x.lineTo(bx2, by2);
+        x.stroke();
+        x.restore();
+      }
       if (en.telegraph) {
         const tg = en.telegraph;
-        const pct = 1 - tg.timer / tg.duration;
-        x.fillStyle = en.isBoss
-          ? en.phase === 3
-            ? 'rgba(255,59,142,0.22)'
-            : 'rgba(223,105,255,0.18)'
-          : 'rgba(255,90,50,0.2)';
-        x.beginPath();
-        x.arc(tg.x, tg.y, tg.radius, 0, Math.PI * 2);
-        x.fill();
-        x.strokeStyle = en.isBoss ? (en.phase === 3 ? '#ff3b8e' : '#df69ff') : '#ff6e2b';
-        x.lineWidth = 1.6;
-        x.beginPath();
-        x.arc(tg.x, tg.y, tg.radius * pct, 0, Math.PI * 2);
-        x.stroke();
+        const pct = clamp(1 - tg.timer / tg.duration, 0, 1);
+        const col = en.isBoss ? (en.phase === 3 ? '#ff3b8e' : '#df69ff') : '#ff6e2b';
+        x.save();
+        if (tg.type === 'charge') {
+          const ang = tg.angle ?? 0;
+          const endX = tg.tx ?? tg.x + Math.cos(ang) * 180;
+          const endY = tg.ty ?? tg.y + Math.sin(ang) * 180;
+          x.strokeStyle = 'rgba(255,110,43,0.34)';
+          x.lineWidth = 34;
+          x.lineCap = 'round';
+          x.beginPath();
+          x.moveTo(tg.x, tg.y);
+          x.lineTo(endX, endY);
+          x.stroke();
+          x.strokeStyle = col;
+          x.lineWidth = 2;
+          x.setLineDash([6, 4]);
+          x.beginPath();
+          x.moveTo(tg.x, tg.y);
+          x.lineTo(endX, endY);
+          x.stroke();
+          x.setLineDash([]);
+        } else if (tg.type === 'cleave') {
+          const cAng = tg.angle ?? 0;
+          x.fillStyle = 'rgba(255,95,43,0.22)';
+          x.beginPath();
+          x.moveTo(tg.x, tg.y);
+          x.arc(tg.x, tg.y, tg.radius, cAng - 1.12, cAng + 1.12);
+          x.closePath();
+          x.fill();
+          x.strokeStyle = col;
+          x.lineWidth = 2;
+          x.beginPath();
+          x.moveTo(tg.x, tg.y);
+          x.arc(tg.x, tg.y, tg.radius * pct, cAng - 1.12, cAng + 1.12);
+          x.closePath();
+          x.stroke();
+        } else if (tg.type === 'beam') {
+          const bAng = tg.angle ?? 0;
+          const endX = en.x + Math.cos(bAng) * tg.radius;
+          const endY = en.y + Math.sin(bAng) * tg.radius;
+          x.strokeStyle = 'rgba(255,59,142,0.28)';
+          x.lineWidth = 20;
+          x.beginPath();
+          x.moveTo(en.x, en.y - 14);
+          x.lineTo(endX, endY);
+          x.stroke();
+          x.strokeStyle = col;
+          x.lineWidth = 2 + pct * 3;
+          x.beginPath();
+          x.moveTo(en.x, en.y - 14);
+          x.lineTo(endX, endY);
+          x.stroke();
+        } else if (tg.type === 'blink') {
+          const destX = tg.tx ?? tg.x;
+          const destY = tg.ty ?? tg.y;
+          x.strokeStyle = col;
+          x.lineWidth = 1.6;
+          x.setLineDash([4, 4]);
+          x.beginPath();
+          x.moveTo(en.x, en.y);
+          x.lineTo(destX, destY);
+          x.stroke();
+          x.setLineDash([]);
+          x.fillStyle = 'rgba(223,105,255,0.2)';
+          x.beginPath();
+          x.arc(destX, destY, tg.radius, 0, Math.PI * 2);
+          x.fill();
+          x.beginPath();
+          x.arc(destX, destY, tg.radius * pct, 0, Math.PI * 2);
+          x.stroke();
+        } else {
+          x.fillStyle = en.isBoss
+            ? en.phase === 3
+              ? 'rgba(255,59,142,0.24)'
+              : 'rgba(223,105,255,0.20)'
+            : 'rgba(255,90,50,0.22)';
+          x.beginPath();
+          x.arc(tg.x, tg.y, tg.radius, 0, Math.PI * 2);
+          x.fill();
+          x.strokeStyle = col;
+          x.lineWidth = tg.type === 'doom_ring' ? 2.4 : 1.8;
+          x.beginPath();
+          x.arc(tg.x, tg.y, tg.radius * pct, 0, Math.PI * 2);
+          x.stroke();
+        }
+        x.restore();
       }
     }
 
@@ -6398,8 +7322,9 @@ export class TowerEngine {
           const isLive = this.isTileActive(en.x, en.y);
           drawEnemy16Bit(x, en, this.worldTime, !isLive && !en.seenByPlayer);
 
+          const labelHeight = en.isBoss ? 128 : en.isMiniBoss ? 96 : en.size;
           if (en.alertTimer > 0) {
-            worldLabels.push({ x: en.x, y: en.y - en.size - 16, text: '!', size: 9, font: 'mono', color: '#ffdf5e' });
+            worldLabels.push({ x: en.x, y: en.y - labelHeight - 16, text: '!', size: 9, font: 'mono', color: '#ffdf5e' });
           }
 
           if (en.hp < en.maxHp && !en.isBoss && !en.isMiniBoss) {
@@ -6415,7 +7340,7 @@ export class TowerEngine {
               x.fillStyle = i % 2 === 0 ? '#ff6a26' : '#ffe07d';
               x.fillRect(
                 en.x + Math.sin(this.worldTime * 9 + i * 2.5) * 6 - 1.2,
-                en.y - 4 - p * (en.size + 10),
+                en.y - 4 - p * (labelHeight + 10),
                 2.5,
                 3.5 * (1 - p * 0.4)
               );
@@ -6428,7 +7353,7 @@ export class TowerEngine {
               x.beginPath();
               x.arc(
                 en.x + Math.sin(this.worldTime * 5 + i * 2.1) * 7,
-                en.y - 3 - p * (en.size + 8),
+                en.y - 3 - p * (labelHeight + 8),
                 1.8 * (1 - p * 0.3),
                 0,
                 Math.PI * 2
@@ -6440,12 +7365,12 @@ export class TowerEngine {
             x.strokeStyle = 'rgba(242,212,121,0.5)';
             x.lineWidth = 0.8;
             x.beginPath();
-            x.ellipse(en.x, en.y - en.size - 10, 6.5, 2.4, 0, 0, Math.PI * 2);
+            x.ellipse(en.x, en.y - labelHeight - 10, 6.5, 2.4, 0, 0, Math.PI * 2);
             x.stroke();
             for (let i = 0; i < 3; i++) {
               const a = this.worldTime * 7.5 + (i * Math.PI * 2) / 3;
               x.fillStyle = '#ffe994';
-              x.fillRect(en.x + Math.cos(a) * 6.5 - 1.2, en.y - en.size - 10 + Math.sin(a) * 2.4 - 1.2, 2.4, 2.4);
+              x.fillRect(en.x + Math.cos(a) * 6.5 - 1.2, en.y - labelHeight - 10 + Math.sin(a) * 2.4 - 1.2, 2.4, 2.4);
             }
           }
           if (en.slowTimer > 0) {
@@ -7350,7 +8275,14 @@ export class TowerEngine {
       shopItems: this.shopItems.map((s) => ({ ...s })),
       shopRerollCost: this.shopRerollCost,
       activeBoss: boss
-        ? { name: boss.name, hp: Math.max(0, Math.round(boss.hp)), maxHp: boss.maxHp, isMiniBoss: boss.isMiniBoss, phase: boss.phase }
+        ? {
+            name: boss.name,
+            hp: Math.max(0, Math.round(boss.hp)),
+            maxHp: boss.maxHp,
+            isMiniBoss: boss.isMiniBoss,
+            phase: boss.phase,
+            activeSkill: boss.bossCastName,
+          }
         : null,
       activeDialogue: this.activeDialogue,
       cameraFollow: !!this.cf,

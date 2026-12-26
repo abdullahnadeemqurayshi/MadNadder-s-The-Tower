@@ -38,6 +38,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [tab, setTab] = useState<Tab>('audio');
   const [rebinding, setRebinding] = useState<keyof KeyBindings | null>(null);
+  const [confirmExit, setConfirmExit] = useState(false);
   const initialCustom = parseResolution(settings.resolution);
   const [customW, setCustomW] = useState<string>(
     String(Math.max(MIN_RESOLUTION_WIDTH, initialCustom?.width ?? activeResolution?.width ?? 1920))
@@ -582,15 +583,35 @@ export function SettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-6 py-3.5 border-t border-[#262233] bg-[#100e16]">
+        <div className="flex items-center justify-between px-6 py-3.5 border-t border-[#262233] bg-[#100e16] gap-2">
           <div>
             {showReturnToMenu && onReturnToMenu && (
-              <button
-                onClick={onReturnToMenu}
-                className="px-4 py-2 text-xs text-[#e0828f] hover:text-[#ffb3bd] border border-[#472a31] hover:bg-[#29171b] cursor-pointer"
-              >
-                Main Menu
-              </button>
+              confirmExit ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => {
+                      setConfirmExit(false);
+                      onReturnToMenu();
+                    }}
+                    className="px-3.5 py-2 text-xs font-semibold text-[#fff0f2] bg-[#8c2738] hover:bg-[#a83246] border border-[#e06575] cursor-pointer"
+                  >
+                    Confirm Exit to Menu
+                  </button>
+                  <button
+                    onClick={() => setConfirmExit(false)}
+                    className="px-3 py-2 text-xs text-[#aba4bc] hover:text-[#f2eff7] border border-[#342e45] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setConfirmExit(true)}
+                  className="px-4 py-2 text-xs text-[#e0828f] hover:text-[#ffb3bd] border border-[#472a31] hover:bg-[#29171b] cursor-pointer"
+                >
+                  Main Menu
+                </button>
+              )
             )}
           </div>
           <button

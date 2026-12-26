@@ -91,7 +91,7 @@ export const DEFAULT_ALLOCATED_STATS: Record<StatAllocKey, number> = {
 };
 
 export function weaponMasteryXpToNext(level: number): number {
-  return Math.round(48 + (level - 1) * 40 + Math.pow(level - 1, 1.35) * 20);
+  return Math.round(64 + (level - 1) * 52 + Math.pow(level - 1, 1.42) * 26);
 }
 
 export function getWeaponTreeId(weapon?: Item | null): WeaponTreeId {
@@ -141,59 +141,59 @@ function ab(
 }
 
 export const ALL_WEAPON_ABILITIES: Record<string, AbilityDef> = {
-  // Original abilities (kept so every VFX and feel remains crisp)
-  whirlwind: ab('whirlwind', 'Whirlwind', 'Spin violently, striking all nearby enemies for 165% damage.', 4.5, 20, 'icon_whirlwind', '#e07a52', 54, '165% DMG'),
-  shield_bash: ab('shield_bash', 'Shield Bash', 'Charge with your shield, dealing 135% damage and stunning foes for 1.8s.', 5.5, 18, 'icon_shield', '#e3b859', 44, '135% DMG · Stun'),
-  war_cry: ab('war_cry', 'War Cry', 'Heal 22% HP and gain +35% Damage & +25% Armor for 5s.', 11, 24, 'icon_warcry', '#f2784b', 0, '22% HP · Buff'),
-  earthsplitter: ab('earthsplitter', 'Earthsplitter', 'Shatter the ground at target area for 240% AoE damage.', 9, 34, 'icon_quake', '#c96f32', 120, '240% DMG AoE'),
-  iron_bulwark: ab('iron_bulwark', 'Aegis Pulse', 'Release a golden shockwave scaling off Armor + Damage, stunning foes & restoring 14% HP.', 8.5, 28, 'icon_shield', '#f2c86b', 62, '115% DMG + Armor'),
-  titan_cleave: ab('titan_cleave', 'Titan Cleave', 'Scorching colossal arc dealing 290% guaranteed crit damage and burning foes.', 10, 38, 'icon_quake', '#ff6e42', 72, '290% Crit DMG'),
-  fireball: ab('fireball', 'Fireball', 'Launch an explosive bolt dealing 185% Spell Power AoE damage.', 2.2, 18, 'icon_fireball', '#ff7e3a', 190, '185% Spell AoE'),
-  frost_nova: ab('frost_nova', 'Frost Nova', 'Blast icy shards around you, damaging & slowing enemies for 3.2s.', 6.5, 26, 'icon_frost', '#67d1ff', 78, '130% Spell · Chill'),
-  arcane_blink: ab('arcane_blink', 'Arcane Blink', 'Teleport toward cursor and erupt with arcane force on arrival.', 5, 20, 'icon_blink', '#b078ff', 130, '90% Spell · Blink'),
-  meteor_shard: ab('meteor_shard', 'Meteor Shard', 'Call down a falling star dealing 300% Spell Power in a huge blast.', 10, 42, 'icon_meteor', '#ff9b52', 195, '300% Spell AoE'),
-  glacial_lance: ab('glacial_lance', 'Glacial Lance', 'Fire 3 piercing frost spears dealing 115% Spell Power and chilling foes.', 4.5, 26, 'icon_frost', '#8ce6ff', 195, '3×115% Spell'),
-  void_nova: ab('void_nova', 'Void Nova', 'Detonate a rift ring dealing 225% Spell Power and briefly stunning enemies.', 11, 44, 'icon_blink', '#cf7aff', 92, '225% Spell · Stun'),
-  shadowstep: ab('shadowstep', 'Shadowstep', 'Dash forward through enemies, slicing every foe along your path.', 3.4, 18, 'icon_dash', '#8f72e0', 110, '170% DMG · Dash'),
-  poison_fan: ab('poison_fan', 'Poison Fan', 'Throw 5 venomous blades that damage and poison enemies.', 4.2, 22, 'icon_venom', '#5ec97e', 155, '5×90% DMG · Poison'),
-  smoke_veil: ab('smoke_veil', 'Smoke Veil', 'Vanish into shadow for 4.5s: +45% Dodge, +30% Crit, +25% Speed.', 10, 24, 'icon_smoke', '#9ea6b8', 0, '4.5s Evasion Buff'),
-  execute: ab('execute', 'Execute', 'Blink to the closest foe for a guaranteed crit (400% if below 40% HP).', 8.5, 30, 'icon_execute', '#d93850', 135, '260–400% Crit'),
-  venom_spiral: ab('venom_spiral', 'Venom Spiral', 'Hurl a ring of 8 poisoned daggers around you in every direction.', 6.5, 28, 'icon_venom', '#6ee07f', 140, '8×85% DMG · Poison'),
-  phantom_flurry: ab('phantom_flurry', 'Phantom Flurry', 'Unleash shadow slashes hitting every nearby foe and draining life.', 10.5, 36, 'icon_execute', '#c48aff', 84, '255% Crit · Drain'),
+  // Original abilities (rebalanced so basic attacks, positioning & gear stay central)
+  whirlwind: ab('whirlwind', 'Whirlwind', 'Spin sharply, striking all nearby enemies for 115% damage.', 5.5, 26, 'icon_whirlwind', '#e07a52', 54, '115% DMG'),
+  shield_bash: ab('shield_bash', 'Shield Bash', 'Charge with your shield, dealing 95% damage and stunning foes for 1.3s.', 6.5, 24, 'icon_shield', '#e3b859', 44, '95% DMG · Stun'),
+  war_cry: ab('war_cry', 'War Cry', 'Heal 14% HP and gain +35% Damage & +25% Armor for 5s.', 13, 30, 'icon_warcry', '#f2784b', 0, '14% HP · Buff'),
+  earthsplitter: ab('earthsplitter', 'Earthsplitter', 'Shatter the ground at target area for 155% AoE damage.', 11, 42, 'icon_quake', '#c96f32', 120, '155% DMG AoE'),
+  iron_bulwark: ab('iron_bulwark', 'Aegis Pulse', 'Release a golden shockwave scaling off Armor + Damage, stunning foes & restoring 10% HP.', 10, 34, 'icon_shield', '#f2c86b', 62, '80% DMG + Armor'),
+  titan_cleave: ab('titan_cleave', 'Titan Cleave', 'Scorching wide arc dealing 185% damage and burning foes.', 12, 46, 'icon_quake', '#ff6e42', 72, '185% DMG · Burn'),
+  fireball: ab('fireball', 'Fireball', 'Launch an explosive bolt dealing 120% Spell Power AoE damage.', 3.4, 24, 'icon_fireball', '#ff7e3a', 190, '120% Spell AoE'),
+  frost_nova: ab('frost_nova', 'Frost Nova', 'Blast icy shards around you, dealing 85% Spell Power & slowing foes for 2.4s.', 8.0, 32, 'icon_frost', '#67d1ff', 78, '85% Spell · Chill'),
+  arcane_blink: ab('arcane_blink', 'Arcane Blink', 'Teleport toward cursor and erupt for 60% Spell Power on arrival.', 6.5, 26, 'icon_blink', '#b078ff', 130, '60% Spell · Blink'),
+  meteor_shard: ab('meteor_shard', 'Meteor Shard', 'Call down a falling star dealing 185% Spell Power in a wide blast.', 12.5, 50, 'icon_meteor', '#ff9b52', 195, '185% Spell AoE'),
+  glacial_lance: ab('glacial_lance', 'Glacial Lance', 'Fire 3 piercing frost spears dealing 70% Spell Power and chilling foes.', 6.0, 32, 'icon_frost', '#8ce6ff', 195, '3×70% Spell'),
+  void_nova: ab('void_nova', 'Void Nova', 'Detonate a rift ring dealing 140% Spell Power and briefly stunning enemies.', 13, 52, 'icon_blink', '#cf7aff', 92, '140% Spell · Stun'),
+  shadowstep: ab('shadowstep', 'Shadowstep', 'Dash forward through enemies, slicing foes for 115% damage along your path.', 4.6, 24, 'icon_dash', '#8f72e0', 110, '115% DMG · Dash'),
+  poison_fan: ab('poison_fan', 'Poison Fan', 'Throw 5 venomous blades that damage and poison enemies.', 5.5, 28, 'icon_venom', '#5ec97e', 155, '5×55% DMG · Poison'),
+  smoke_veil: ab('smoke_veil', 'Smoke Veil', 'Vanish into shadow for 3.5s: +45% Dodge, +30% Crit, +25% Speed.', 12.5, 30, 'icon_smoke', '#9ea6b8', 0, '3.5s Evasion Buff'),
+  execute: ab('execute', 'Execute', 'Blink to the closest foe for 165% damage (245% crit if below 40% HP).', 10.5, 36, 'icon_execute', '#d93850', 135, '165–245% DMG'),
+  venom_spiral: ab('venom_spiral', 'Venom Spiral', 'Hurl a ring of 8 poisoned daggers around you in every direction.', 8.0, 34, 'icon_venom', '#6ee07f', 140, '8×50% DMG · Poison'),
+  phantom_flurry: ab('phantom_flurry', 'Phantom Flurry', 'Unleash shadow slashes hitting nearby foes for 155% damage and draining life.', 12.5, 44, 'icon_execute', '#c48aff', 84, '155% DMG · Drain'),
 
-  // --- New Weapon-Specific Signature Skills (Patch 0.06) ---
-  cleaving_arc: ab('cleaving_arc', 'Cleaving Arc', 'Heavy two-handed sweep hitting a wide front arc for 185% damage with knockback.', 3.6, 18, 'icon_whirlwind', '#ff9452', 62, '185% DMG Arc'),
-  execution_swing: ab('execution_swing', 'Guillotine', 'Overhead zweihander chop dealing 310% damage (guaranteed crit below 45% HP).', 8.2, 32, 'icon_execute', '#ff5c5c', 48, '260–340% DMG'),
-  blade_rend: ab('blade_rend', 'Blade Rend', 'Fast twin-edge cut dealing 155% damage and inflicting heavy bleed.', 3.2, 16, 'icon_dash', '#f5b867', 36, '155% DMG · Bleed'),
-  blade_riposte: ab('blade_riposte', 'Riposte Guard', 'Brief defensive parry restoring 10% HP and slashing surrounding foes.', 6.8, 22, 'icon_shield', '#e6d68a', 50, '155% DMG · 10% HP'),
-  tempest_slash: ab('tempest_slash', 'Tempest Slash', 'Release a rapid ring of razor cuts for 220% damage with high crit chance.', 8.6, 32, 'icon_whirlwind', '#ffcf70', 66, '220% DMG · Crit'),
+  // --- Weapon-Specific Signature Skills ---
+  cleaving_arc: ab('cleaving_arc', 'Cleaving Arc', 'Heavy two-handed sweep hitting a wide front arc for 120% damage with knockback.', 4.8, 24, 'icon_whirlwind', '#ff9452', 62, '120% DMG Arc'),
+  execution_swing: ab('execution_swing', 'Guillotine', 'Overhead zweihander chop dealing 165% damage (215% crit below 45% HP).', 10.0, 38, 'icon_execute', '#ff5c5c', 48, '165–215% DMG'),
+  blade_rend: ab('blade_rend', 'Blade Rend', 'Fast twin-edge cut dealing 105% damage and inflicting bleed.', 4.2, 22, 'icon_dash', '#f5b867', 36, '105% DMG · Bleed'),
+  blade_riposte: ab('blade_riposte', 'Riposte Guard', 'Brief defensive parry restoring 7% HP and slashing surrounding foes.', 8.2, 28, 'icon_shield', '#e6d68a', 50, '105% DMG · 7% HP'),
+  tempest_slash: ab('tempest_slash', 'Tempest Slash', 'Release a crisp ring of razor cuts for 135% damage with bonus crit chance.', 10.5, 38, 'icon_whirlwind', '#ffcf70', 66, '135% DMG · Crit'),
 
-  impale_lunge: ab('impale_lunge', 'Impale Lunge', 'Thrust forward with extended polearm reach, piercing enemies for 170% damage.', 3.4, 16, 'icon_dash', '#7cc8ff', 76, '170% DMG Line'),
-  halberd_sweep: ab('halberd_sweep', 'Halberd Sweep', 'Broad 270° polearm crescent striking for 205% damage and pushing foes back.', 5.8, 24, 'icon_whirlwind', '#ffd98a', 70, '205% DMG Sweep'),
-  vault_thrust: ab('vault_thrust', 'Vault Thrust', 'Pole-vault toward the cursor and crash down dealing 215% AoE damage.', 6.2, 24, 'icon_quake', '#8ae0ff', 110, '215% DMG AoE'),
-  phalanx_ring: ab('phalanx_ring', 'Phalanx Ring', 'Spin your lance in a deadly perimeter knocking back & stunning foes.', 9.0, 32, 'icon_shield', '#a8dcff', 72, '185% DMG · Stun'),
+  impale_lunge: ab('impale_lunge', 'Impale Lunge', 'Thrust forward with extended polearm reach, piercing enemies for 115% damage.', 4.5, 22, 'icon_dash', '#7cc8ff', 76, '115% DMG Line'),
+  halberd_sweep: ab('halberd_sweep', 'Halberd Sweep', 'Broad polearm crescent striking for 130% damage and pushing foes back.', 7.2, 30, 'icon_whirlwind', '#ffd98a', 70, '130% DMG Sweep'),
+  vault_thrust: ab('vault_thrust', 'Vault Thrust', 'Pole-vault toward the cursor and crash down dealing 140% AoE damage.', 7.8, 30, 'icon_quake', '#8ae0ff', 110, '140% DMG AoE'),
+  phalanx_ring: ab('phalanx_ring', 'Phalanx Ring', 'Spin your lance in a perimeter knocking back & stunning foes for 0.9s.', 11.0, 38, 'icon_shield', '#a8dcff', 72, '115% DMG · Stun'),
 
-  crushing_blow: ab('crushing_blow', 'Crushing Blow', 'Armored hammer strike dealing 180% damage, ignoring half of armor and briefly stunning.', 4.0, 18, 'icon_quake', '#f2a452', 44, '180% DMG + Pierce'),
-  concussive_slam: ab('concussive_slam', 'Concussive Slam', 'Heavy shockwave dealing 200% damage and stunning nearby foes for 2.1s.', 7.0, 26, 'icon_quake', '#e3b859', 68, '200% DMG · 2.1s Stun'),
+  crushing_blow: ab('crushing_blow', 'Crushing Blow', 'Armored hammer strike dealing 120% damage, ignoring part of armor & briefly stunning.', 5.2, 24, 'icon_quake', '#f2a452', 44, '120% DMG + Pierce'),
+  concussive_slam: ab('concussive_slam', 'Concussive Slam', 'Heavy shockwave dealing 125% damage and stunning nearby foes for 1.4s.', 8.8, 32, 'icon_quake', '#e3b859', 68, '125% DMG · 1.4s Stun'),
 
-  aether_spark: ab('aether_spark', 'Aether Spark', 'Fire a rapid burst of 3 lightning bolts dealing 105% Spell Power each.', 3.4, 20, 'icon_fireball', '#ffe066', 210, '3×105% Spell'),
+  aether_spark: ab('aether_spark', 'Aether Spark', 'Fire a burst of 3 lightning bolts dealing 65% Spell Power each.', 4.8, 26, 'icon_fireball', '#ffe066', 210, '3×65% Spell'),
 
-  piercing_shot: ab('piercing_shot', 'Piercing Shot', 'Loose a high-velocity arrow dealing 195% damage with heavy range.', 3.0, 15, 'icon_dash', '#f2d38a', 260, '195% DMG Arrow'),
-  volley_fan: ab('volley_fan', 'Volley Fan', 'Loose 5 spread arrows dealing 105% damage each.', 4.4, 20, 'icon_venom', '#a4e386', 210, '5×105% DMG'),
-  frost_arrow: ab('frost_arrow', 'Frost Arrow', 'Fire a freezing arrow that bursts into a chilling zone for 165% damage.', 5.5, 22, 'icon_frost', '#78e0ff', 240, '165% DMG · Chill'),
-  rain_of_arrows: ab('rain_of_arrows', 'Arrow Storm', 'Blanket the target zone in arrows for 255% AoE damage.', 9.2, 34, 'icon_meteor', '#ffd978', 185, '255% DMG AoE'),
+  piercing_shot: ab('piercing_shot', 'Piercing Shot', 'Loose a high-velocity arrow dealing 125% damage with heavy range.', 4.4, 22, 'icon_dash', '#f2d38a', 260, '125% DMG Arrow'),
+  volley_fan: ab('volley_fan', 'Volley Fan', 'Loose 5 spread arrows dealing 60% damage each.', 5.8, 28, 'icon_venom', '#a4e386', 210, '5×60% DMG'),
+  frost_arrow: ab('frost_arrow', 'Frost Arrow', 'Fire a freezing arrow that bursts into a chilling zone for 105% damage.', 7.0, 28, 'icon_frost', '#78e0ff', 240, '105% DMG · Chill'),
+  rain_of_arrows: ab('rain_of_arrows', 'Arrow Storm', 'Blanket the target zone in arrows for 160% AoE damage.', 11.5, 42, 'icon_meteor', '#ffd978', 185, '160% DMG AoE'),
 
-  heavy_bolt: ab('heavy_bolt', 'Heavy Bolt', 'Armor-shredding crossbow bolt dealing 220% damage with guaranteed pierce.', 3.6, 17, 'icon_execute', '#f2b866', 270, '220% DMG Bolt'),
-  shrapnel_blast: ab('shrapnel_blast', 'Shrapnel Blast', 'Fire a tight cone of 7 iron bolts shredding close targets.', 5.2, 24, 'icon_fireball', '#ff9652', 125, '7×78% DMG Cone'),
-  siege_bolt: ab('siege_bolt', 'Siege Bolt', 'Explosive arbalest shell detonating for 285% AoE damage and stun.', 9.4, 36, 'icon_meteor', '#ff7842', 240, '285% DMG AoE'),
+  heavy_bolt: ab('heavy_bolt', 'Heavy Bolt', 'Armor-shredding crossbow bolt dealing 140% damage.', 5.0, 24, 'icon_execute', '#f2b866', 270, '140% DMG Bolt'),
+  shrapnel_blast: ab('shrapnel_blast', 'Shrapnel Blast', 'Fire a tight cone of 7 iron bolts shredding close targets.', 6.8, 30, 'icon_fireball', '#ff9652', 125, '7×45% DMG Cone'),
+  siege_bolt: ab('siege_bolt', 'Siege Bolt', 'Explosive arbalest shell detonating for 175% AoE damage and burn.', 11.8, 44, 'icon_meteor', '#ff7842', 240, '175% DMG AoE'),
 
-  bastion_slam: ab('bastion_slam', 'Bastion Slam', 'Crash your heavy shield down for 190% damage + Armor scaling & 2.0s stun.', 6.5, 26, 'icon_quake', '#f2d479', 58, '190% DMG + Armor'),
-  fortress_pulse: ab('fortress_pulse', 'Fortress Pulse', 'Emit an unbreakable shockwave healing 18% HP and crushing all nearby foes.', 9.5, 34, 'icon_warcry', '#a8c8ff', 78, '140% DMG + 18% HP'),
+  bastion_slam: ab('bastion_slam', 'Bastion Slam', 'Crash your heavy shield down for 115% damage + Armor scaling & 1.3s stun.', 8.2, 32, 'icon_quake', '#f2d479', 58, '115% DMG + Armor'),
+  fortress_pulse: ab('fortress_pulse', 'Fortress Pulse', 'Emit an unbreakable shockwave healing 12% HP and striking nearby foes.', 11.5, 40, 'icon_warcry', '#a8c8ff', 78, '90% DMG + 12% HP'),
 
-  iron_palm: ab('iron_palm', 'Iron Palm', 'Explosive bare-fist strike dealing 175% damage with heavy knockback.', 2.6, 12, 'icon_quake', '#ffd994', 34, '175% DMG · Knock'),
-  rapid_flurry: ab('rapid_flurry', 'Rapid Flurry', 'Deliver a lightning barrage of punches to every foe right around you.', 4.6, 18, 'icon_whirlwind', '#ffbe70', 52, '195% DMG AoE'),
-  chi_dash: ab('chi_dash', 'Chi Dash', 'Burst forward with focused momentum, striking enemies along your line.', 4.2, 16, 'icon_dash', '#7ee6d6', 105, '180% DMG · Dash'),
-  ground_stomp: ab('ground_stomp', 'Quake Stomp', 'Shatter the stone beneath you dealing 210% damage and stunning nearby foes.', 7.4, 24, 'icon_quake', '#f2a452', 66, '210% DMG · Stun'),
+  iron_palm: ab('iron_palm', 'Iron Palm', 'Focused bare-fist strike dealing 115% damage with knockback.', 3.6, 18, 'icon_quake', '#ffd994', 34, '115% DMG · Knock'),
+  rapid_flurry: ab('rapid_flurry', 'Rapid Flurry', 'Deliver a flurry of punches to every foe right around you for 125% damage.', 6.0, 24, 'icon_whirlwind', '#ffbe70', 52, '125% DMG AoE'),
+  chi_dash: ab('chi_dash', 'Chi Dash', 'Burst forward with focused momentum, striking enemies for 115% damage.', 5.5, 22, 'icon_dash', '#7ee6d6', 105, '115% DMG · Dash'),
+  ground_stomp: ab('ground_stomp', 'Quake Stomp', 'Shatter the stone beneath you dealing 135% damage and stunning nearby foes.', 9.2, 30, 'icon_quake', '#f2a452', 66, '135% DMG · Stun'),
 };
 
 export function getAbilityDef(id: string | null | undefined): AbilityDef | undefined {
@@ -373,7 +373,7 @@ function buildWeaponTree(spec: {
     addNode(`${p}_h2`, sec.name, s, 1, 'small', `${sec.minorNamePrefix} Form`, sec.minorDesc, 1, sec.minorStat, sec.icon, ang, 170, 0);
     addNode(`${p}_n0`, sec.name, s, 2, 'notable', sec.notableNames[0], sec.notableDescs[0], 1, sec.notableStats[0], sec.icon, ang, 224, 0, { clusterId: wheelId });
 
-    // 6-node circular wheel around (342, 0) radius 112
+    // 6-node circular wheel around (342, 0) radius 112 (Tier 3)
     const wheelNodes = [
       { id: `${p}_w_t1`, lx: 342 - 96, ly: -58, kind: 'small' as SkillNodeKind, name: `${sec.minorNamePrefix} Edge`, desc: sec.minorDesc, stats: sec.minorStat },
       { id: `${p}_w_n1`, lx: 342, ly: -112, kind: 'notable' as SkillNodeKind, name: sec.notableNames[1], desc: sec.notableDescs[1], stats: sec.notableStats[1] },
@@ -383,20 +383,28 @@ function buildWeaponTree(spec: {
       { id: `${p}_w_b2`, lx: 342 + 96, ly: 58, kind: 'small' as SkillNodeKind, name: `${sec.minorNamePrefix} Force`, desc: sec.minorDesc, stats: sec.minorStat },
     ];
     for (const wn of wheelNodes) {
-      addNode(wn.id, sec.name, s, 2, wn.kind, wn.name, wn.desc, 1, wn.stats, sec.icon, ang, wn.lx, wn.ly, { clusterId: wheelId });
+      addNode(wn.id, sec.name, s, 3, wn.kind, wn.name, wn.desc, 1, wn.stats, sec.icon, ang, wn.lx, wn.ly, { clusterId: wheelId });
     }
 
-    // Center Skill Jewel inside the wheel
+    // Center Skill Jewel inside the wheel (Tier 4 — grants real branch-matched stats on every branch)
+    const jewelStats: StatBlock = {};
+    for (const [statKey, rawVal] of Object.entries(sec.minorStat) as [keyof StatBlock, number | undefined][]) {
+      if (typeof rawVal === 'number' && rawVal > 0) {
+        jewelStats[statKey] = statKey === 'maxHp' || statKey === 'maxMana' || statKey === 'moveSpeed'
+          ? Math.round(rawVal * 1.5)
+          : Number((rawVal * 1.25).toFixed(3));
+      }
+    }
     addNode(
       `${p}_ab`,
       sec.name,
       s,
-      3,
+      4,
       'ability',
       abDef?.name ?? sec.abilityName,
       abDef?.description ?? sec.abilityDesc,
       1,
-      { damage: sec.minorStat.damage ? 2 : 0, spellPower: sec.minorStat.spellPower ? 2 : 0 },
+      jewelStats,
       abDef?.iconKey ?? sec.icon,
       ang,
       342,
@@ -404,14 +412,14 @@ function buildWeaponTree(spec: {
       { unlockAbilityId: sec.abilityId, clusterId: wheelId }
     );
 
-    // Outer Highway to Keystone Crown
-    addNode(`${p}_o1`, sec.name, s, 3, 'small', `${sec.minorNamePrefix} Ascent`, sec.minorDesc, 1, sec.minorStat, sec.icon, ang, 466, 0);
-    addNode(`${p}_o2`, sec.name, s, 3, 'small', `${sec.minorNamePrefix} Crest`, sec.minorDesc, 1, sec.minorStat, sec.icon, ang, 526, 0);
+    // Outer Highway to Keystone Crown (Tier 5 -> Tier 6)
+    addNode(`${p}_o1`, sec.name, s, 5, 'small', `${sec.minorNamePrefix} Ascent`, sec.minorDesc, 1, sec.minorStat, sec.icon, ang, 466, 0);
+    addNode(`${p}_o2`, sec.name, s, 5, 'small', `${sec.minorNamePrefix} Crest`, sec.minorDesc, 1, sec.minorStat, sec.icon, ang, 526, 0);
     addNode(
       `${p}_key`,
       sec.name,
       s,
-      4,
+      6,
       'keystone',
       sec.keystoneName,
       sec.keystoneDesc,
@@ -424,7 +432,7 @@ function buildWeaponTree(spec: {
       { specialText: sec.keystoneSpecial, clusterId: `${spec.id}_crown_${s}` }
     );
 
-    // Edges
+    // Clean progressive edges: Spoke -> Entry Notable -> Wheel Arms -> Skill Jewel -> Outer Highway -> Keystone
     rawEdges.push([originId, `${p}_h1`]);
     rawEdges.push([`${p}_h1`, `${p}_h2`]);
     rawEdges.push([`${p}_h2`, `${p}_n0`]);
@@ -438,7 +446,7 @@ function buildWeaponTree(spec: {
     rawEdges.push([`${p}_w_b2`, `${p}_o1`, true]);
     rawEdges.push([`${p}_w_n1`, `${p}_ab`]);
     rawEdges.push([`${p}_w_n2`, `${p}_ab`]);
-    rawEdges.push([`${p}_n0`, `${p}_ab`]);
+    rawEdges.push([`${p}_ab`, `${p}_o1`]);
     rawEdges.push([`${p}_o1`, `${p}_o2`]);
     rawEdges.push([`${p}_o2`, `${p}_key`]);
   }

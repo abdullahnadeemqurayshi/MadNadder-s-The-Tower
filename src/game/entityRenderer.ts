@@ -66,7 +66,7 @@ function shadow(ctx: CanvasRenderingContext2D, rx: number, ry: number, alpha = 0
   ctx.fill();
 }
 
-const FLASH_SIZE = 128;
+const FLASH_SIZE = 256;
 let flashCanvas: HTMLCanvasElement | null = null;
 let flashCtx: CanvasRenderingContext2D | null = null;
 
@@ -123,57 +123,68 @@ function drawEnemyAmbient(
   // Ambient archetype aura / ground sigil / boss presence
   if (en.isBoss) {
     const isP3 = en.phase === 3;
-    const auraCol = isP3 ? 'rgba(255,60,150,0.44)' : 'rgba(205,95,255,0.34)';
+    const isP2 = en.phase === 2;
+    const auraCol = isP3 ? 'rgba(255,50,145,0.48)' : isP2 ? 'rgba(218,75,255,0.4)' : 'rgba(195,95,255,0.34)';
     const pulse = 1 + Math.sin(worldTime * 4.5) * 0.1;
-    const rg = ctx.createRadialGradient(0, -14, 4, 0, -14, en.size * 1.65 * pulse);
+    const rg = ctx.createRadialGradient(0, -34, 8, 0, -34, en.size * 1.85 * pulse);
     rg.addColorStop(0, auraCol);
     rg.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = rg;
     ctx.beginPath();
-    ctx.arc(0, -14, en.size * 1.65 * pulse, 0, Math.PI * 2);
+    ctx.arc(0, -34, en.size * 1.85 * pulse, 0, Math.PI * 2);
     ctx.fill();
-    // Rotating abyssal sovereign sigil at feet
+    // Double counter-rotating abyssal sovereign sigils at feet
     ctx.save();
     ctx.scale(1, 0.42);
-    ctx.rotate(worldTime * (isP3 ? 1.5 : 0.7));
-    ctx.strokeStyle = isP3 ? 'rgba(255,80,155,0.68)' : 'rgba(218,120,255,0.55)';
-    ctx.lineWidth = 1.6;
+    ctx.rotate(worldTime * (isP3 ? 1.6 : 0.75));
+    ctx.strokeStyle = isP3 ? 'rgba(255,80,155,0.75)' : 'rgba(218,120,255,0.6)';
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
-    ctx.arc(0, 0, en.size * 1.15, 0, Math.PI * 2);
+    ctx.arc(0, 0, en.size * 1.2, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.strokeRect(-en.size * 0.72, -en.size * 0.72, en.size * 1.44, en.size * 1.44);
+    ctx.strokeRect(-en.size * 0.78, -en.size * 0.78, en.size * 1.56, en.size * 1.56);
+    ctx.rotate(-worldTime * (isP3 ? 2.4 : 1.3));
+    ctx.strokeStyle = isP3 ? 'rgba(255,190,120,0.5)' : 'rgba(165,90,255,0.42)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(0, 0, en.size * 0.9, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.restore();
-    // Orbiting void embers
-    for (let i = 0; i < (isP3 ? 5 : 3); i++) {
-      const a = worldTime * (isP3 ? 3.2 : 1.9) + (i * Math.PI * 2) / (isP3 ? 5 : 3);
+    // Orbiting void embers around colossal frame
+    const emberCount = isP3 ? 8 : 5;
+    for (let i = 0; i < emberCount; i++) {
+      const a = worldTime * (isP3 ? 3.2 : 1.9) + (i * Math.PI * 2) / emberCount;
       ctx.fillStyle = isP3 ? '#ff69a8' : '#e08cff';
-      ctx.fillRect(Math.cos(a) * (en.size * 0.95) - 1.5, -18 + Math.sin(a * 1.4) * 12, 3, 3);
+      ctx.fillRect(Math.cos(a) * (en.size * 0.95) - 2, -44 + Math.sin(a * 1.4) * 28, 4, 4);
     }
   } else if (en.isMiniBoss) {
+    const isP2 = en.phase >= 2;
     const pulse = 1 + Math.sin(worldTime * 4.5) * 0.08;
-    const rg = ctx.createRadialGradient(0, -14, 4, 0, -14, en.size * 1.55 * pulse);
-    rg.addColorStop(0, 'rgba(255,120,50,0.36)');
+    const rg = ctx.createRadialGradient(0, -28, 6, 0, -28, en.size * 1.75 * pulse);
+    rg.addColorStop(0, isP2 ? 'rgba(255,80,35,0.45)' : 'rgba(255,120,50,0.36)');
     rg.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = rg;
     ctx.beginPath();
-    ctx.arc(0, -14, en.size * 1.55 * pulse, 0, Math.PI * 2);
+    ctx.arc(0, -28, en.size * 1.75 * pulse, 0, Math.PI * 2);
     ctx.fill();
     // Molten iron rune ring at feet
     ctx.save();
     ctx.scale(1, 0.44);
-    ctx.rotate(-worldTime * 0.6);
-    ctx.strokeStyle = 'rgba(255,138,56,0.58)';
-    ctx.lineWidth = 1.6;
+    ctx.rotate(-worldTime * (isP2 ? 1.15 : 0.65));
+    ctx.strokeStyle = isP2 ? 'rgba(255,95,40,0.74)' : 'rgba(255,138,56,0.6)';
+    ctx.lineWidth = 2.0;
     ctx.beginPath();
-    ctx.arc(0, 0, en.size * 1.08, 0, Math.PI * 2);
+    ctx.arc(0, 0, en.size * 1.15, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.strokeRect(-en.size * 0.7, -en.size * 0.7, en.size * 1.4, en.size * 1.4);
     ctx.restore();
     // Rising furnace sparks
-    for (let i = 0; i < 3; i++) {
-      const p = (worldTime * 0.9 + i * 0.33) % 1;
+    const sparkCount = isP2 ? 7 : 5;
+    for (let i = 0; i < sparkCount; i++) {
+      const p = (worldTime * 0.9 + i / sparkCount) % 1;
       ctx.fillStyle = i % 2 === 0 ? '#ffab40' : '#fff0a6';
-      ctx.globalAlpha = (1 - p) * (isFrozenMemory ? 0.45 : 0.85);
-      ctx.fillRect(Math.sin(i * 4.1 + worldTime * 2) * 11, -6 - p * 34, 2, 2);
+      ctx.globalAlpha = (1 - p) * (isFrozenMemory ? 0.45 : 0.88);
+      ctx.fillRect(Math.sin(i * 4.1 + worldTime * 2) * (en.size * 0.62), -12 - p * 68, 3, 3);
     }
     ctx.globalAlpha = isFrozenMemory ? 0.55 : 1;
   } else if (en.templateId === 'cultist' || en.templateId === 'blood_mage' || en.templateId === 'frost_lich') {
@@ -913,82 +924,110 @@ function drawEnemy16BitRaw(
       break;
     }
 
-    case 'iron_warden': { // Mini-Boss Floor 5
-      shadow(ctx, 16, 5.5, 0.5);
-      // Heavy bronze greaves
-      drawCapsule(ctx, -9, -12, 7, 13, 2, '#3d363e', INK, 1.5);
-      drawCapsule(ctx, 2, -12, 7, 13, 2, '#2e2930', INK, 1.5);
-      // Massive furnace cuirass
-      drawPoly(ctx, [[-14, -30 + bob], [14, -30 + bob], [11, -10 + bob], [-11, -10 + bob]], '#4f3a38', INK, 1.5);
-      drawPoly(ctx, [[-10, -27 + bob], [4, -27 + bob], [3, -12 + bob], [-8, -12 + bob]], '#75534e', '');
+    case 'iron_warden': { // Gigantic Mini-Boss Floor 5
+      ctx.save();
+      ctx.scale(2.15, 2.15);
+      shadow(ctx, 18, 6.2, 0.54);
+      // Heavy bronze greaves & spiked knee plates
+      drawCapsule(ctx, -9.5, -12, 7.5, 13, 2, '#3d363e', INK, 1.4);
+      drawCapsule(ctx, 2, -12, 7.5, 13, 2, '#2e2930', INK, 1.4);
+      ctx.fillStyle = '#a38978';
+      ctx.fillRect(-8, -9, 4, 2.5);
+      ctx.fillRect(3.5, -9, 4, 2.5);
+      // Massive furnace cuirass + shoulder chimney stacks
+      drawPoly(ctx, [[-13, -30 + bob], [-16, -37 + bob], [-11, -37 + bob], [-9, -30 + bob]], '#382a2c', INK, 1.1);
+      drawPoly(ctx, [[13, -30 + bob], [16, -37 + bob], [11, -37 + bob], [9, -30 + bob]], '#382a2c', INK, 1.1);
+      ctx.fillStyle = en.phase >= 2 ? '#ff5926' : '#ff993b';
+      ctx.fillRect(-15, -39 + bob, 3, 2.5);
+      ctx.fillRect(12, -39 + bob, 3, 2.5);
+      drawPoly(ctx, [[-15, -30 + bob], [15, -30 + bob], [12, -9 + bob], [-12, -9 + bob]], '#4f3a38', INK, 1.5);
+      drawPoly(ctx, [[-11, -27 + bob], [5, -27 + bob], [4, -12 + bob], [-9, -12 + bob]], '#75534e', '');
       // Glowing iron furnace grate chest
-      drawCapsule(ctx, -5, -24 + bob, 10, 9, 2, '#241315', INK);
-      ctx.fillStyle = '#ff7e3a';
-      ctx.fillRect(-3.5, -22.5 + bob, 7, 6);
+      drawCapsule(ctx, -5.5, -24 + bob, 11, 9.5, 2, '#241315', INK);
+      ctx.fillStyle = en.phase >= 2 ? '#ff4d24' : '#ff7e3a';
+      ctx.fillRect(-4, -22.5 + bob, 8, 6.5);
       ctx.fillStyle = '#fff0a6';
       ctx.fillRect(-2, -21 + bob, 4, 3);
       ctx.fillStyle = '#241315';
-      ctx.fillRect(-1, -23 + bob, 1.2, 7);
-      ctx.fillRect(2, -23 + bob, 1.2, 7);
-      // Pauldrons + spiked crown helm
-      drawPoly(ctx, [[-18, -28 + bob], [-11, -33 + bob], [-8, -21 + bob], [-16, -20 + bob]], '#66524e', INK, 1.3);
-      drawPoly(ctx, [[18, -28 + bob], [11, -33 + bob], [8, -21 + bob], [16, -20 + bob]], '#52403d', INK, 1.3);
-      drawCapsule(ctx, -8, -40 + bob, 16, 12, 2.5, '#5e5054', INK, 1.4);
-      drawPoly(ctx, [[-8, -38 + bob], [-5, -46 + bob], [-1, -40 + bob], [2, -47 + bob], [6, -40 + bob], [8, -38 + bob]], '#f0a65a', INK, 1);
-      ctx.fillStyle = '#ff8c2b';
-      ctx.fillRect(-5, -34 + bob, 10, 2.2);
+      ctx.fillRect(-1.2, -23 + bob, 1.2, 7.5);
+      ctx.fillRect(2, -23 + bob, 1.2, 7.5);
+      // Spiked Pauldrons + crowned helm
+      drawPoly(ctx, [[-20, -28 + bob], [-11, -34 + bob], [-8, -20 + bob], [-17, -19 + bob]], '#66524e', INK, 1.3);
+      drawPoly(ctx, [[20, -28 + bob], [11, -34 + bob], [8, -20 + bob], [17, -19 + bob]], '#52403d', INK, 1.3);
+      drawCapsule(ctx, -8.5, -41 + bob, 17, 13, 2.5, '#5e5054', INK, 1.4);
+      drawPoly(ctx, [[-9, -38 + bob], [-6, -47 + bob], [-1, -41 + bob], [2, -49 + bob], [6, -41 + bob], [9, -38 + bob]], '#f0a65a', INK, 1);
+      ctx.fillStyle = en.phase >= 2 ? '#ff3b24' : '#ff8c2b';
+      ctx.fillRect(-5.5, -34.5 + bob, 11, 2.4);
       // Colossal Ironbreaker Halberd
       ctx.save();
-      ctx.translate(15, -20 + bob);
+      ctx.translate(16, -20 + bob);
       ctx.rotate(-0.3 + swing * 0.9);
       ctx.fillStyle = '#3b2e2a';
-      ctx.fillRect(-1.5, -22, 3, 36);
-      drawPoly(ctx, [[1.5, -22], [11, -18], [9, -9], [1.5, -13]], '#b8c4d9', INK, 1.2);
+      ctx.fillRect(-1.8, -24, 3.6, 39);
+      drawPoly(ctx, [[1.8, -24], [13, -19], [10.5, -8.5], [1.8, -13]], '#b8c4d9', INK, 1.2);
       ctx.fillStyle = '#ff7e3a';
-      ctx.fillRect(4, -18, 2, 6);
+      ctx.fillRect(4.5, -19, 2.4, 7);
+      ctx.restore();
       ctx.restore();
       break;
     }
 
-    case 'obsidian_archon': { // Boss Floor 10: Heilbrynn the Damned
+    case 'obsidian_archon': { // Gigantic Boss Floor 10: Heilbrynn the Damned
+      ctx.save();
+      ctx.scale(2.4, 2.4);
       const hover = Math.sin(t * 3.2) * 3 - 5;
-      shadow(ctx, 20, 6, 0.45);
-      // Floating obsidian shard wings
-      const wingSpread = Math.sin(worldTime * 3.4) * 3;
-      drawPoly(ctx, [[-12, -26 + hover], [-30 - wingSpread, -38 + hover], [-24, -16 + hover], [-12, -16 + hover]], '#311542', INK, 1.3);
-      drawPoly(ctx, [[12, -26 + hover], [30 + wingSpread, -38 + hover], [24, -16 + hover], [12, -16 + hover]], '#311542', INK, 1.3);
-      drawPoly(ctx, [[-18, -28 + hover], [-26 - wingSpread, -34 + hover], [-21, -20 + hover]], '#df69ff', '');
-      drawPoly(ctx, [[18, -28 + hover], [26 + wingSpread, -34 + hover], [21, -20 + hover]], '#df69ff', '');
+      shadow(ctx, 21, 6.5, 0.52);
+      // Outer towering obsidian shard wings
+      const wingSpread = Math.sin(worldTime * 3.4) * 3.2;
+      const wingGlow = en.phase === 3 ? '#ff3b8e' : '#df69ff';
+      drawPoly(ctx, [[-12, -28 + hover], [-36 - wingSpread, -46 + hover], [-29, -20 + hover], [-12, -18 + hover]], '#240e33', INK, 1.3);
+      drawPoly(ctx, [[12, -28 + hover], [36 + wingSpread, -46 + hover], [29, -20 + hover], [12, -18 + hover]], '#240e33', INK, 1.3);
+      drawPoly(ctx, [[-12, -24 + hover], [-28 - wingSpread * 0.7, -34 + hover], [-22, -14 + hover], [-11, -15 + hover]], '#311542', INK, 1.2);
+      drawPoly(ctx, [[12, -24 + hover], [28 + wingSpread * 0.7, -34 + hover], [22, -14 + hover], [11, -15 + hover]], '#311542', INK, 1.2);
+      drawPoly(ctx, [[-18, -30 + hover], [-31 - wingSpread, -40 + hover], [-22, -21 + hover]], wingGlow, '');
+      drawPoly(ctx, [[18, -30 + hover], [31 + wingSpread, -40 + hover], [22, -21 + hover]], wingGlow, '');
       // Sovereign tattered mantle
-      drawPoly(ctx, [[-13, -32 + hover], [13, -32 + hover], [18, 0 + hover * 0.4], [8, -4 + hover * 0.4], [0, 2 + hover * 0.4], [-8, -4 + hover * 0.4], [-18, 0 + hover * 0.4]], '#261233', INK, 1.5);
-      drawPoly(ctx, [[-6, -32 + hover], [6, -32 + hover], [8, -4 + hover * 0.4], [-8, -4 + hover * 0.4]], '#572275', '');
+      drawPoly(ctx, [[-14, -33 + hover], [14, -33 + hover], [19, 1 + hover * 0.4], [9, -4 + hover * 0.4], [0, 3 + hover * 0.4], [-9, -4 + hover * 0.4], [-19, 1 + hover * 0.4]], '#261233', INK, 1.5);
+      drawPoly(ctx, [[-6.5, -33 + hover], [6.5, -33 + hover], [8.5, -4 + hover * 0.4], [-8.5, -4 + hover * 0.4]], '#572275', '');
       ctx.fillStyle = '#f2b84b';
-      ctx.fillRect(-1.5, -30 + hover, 3, 24);
+      ctx.fillRect(-1.5, -31 + hover, 3, 25);
+      // Floating shoulder spire shards
+      const shardBob = Math.cos(worldTime * 4.2) * 2;
+      drawPoly(ctx, [[-18, -34 + hover + shardBob], [-15, -42 + hover + shardBob], [-12, -34 + hover + shardBob]], wingGlow, INK, 0.9);
+      drawPoly(ctx, [[18, -34 + hover - shardBob], [15, -42 + hover - shardBob], [12, -34 + hover - shardBob]], wingGlow, INK, 0.9);
       // Heart of the Sanctum gem
-      drawPoly(ctx, [[0, -29 + hover], [5, -23 + hover], [0, -17 + hover], [-5, -23 + hover]], en.phase === 3 ? '#ff3b8e' : '#df69ff', INK, 1);
+      drawPoly(ctx, [[0, -29 + hover], [5.5, -23 + hover], [0, -17 + hover], [-5.5, -23 + hover]], wingGlow, INK, 1);
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(-1.5, -25 + hover, 3, 3);
-      // Archon crowned skull helm
-      drawCapsule(ctx, -8, -44 + hover, 16, 13, 3, '#3b1f4d', INK, 1.4);
-      drawPoly(ctx, [[-9, -40 + hover], [-12, -52 + hover], [-4, -44 + hover], [0, -56 + hover], [4, -44 + hover], [12, -52 + hover], [9, -40 + hover]], '#f2b84b', INK, 1.1);
+      // Archon crowned skull helm + radiant sovereign halo
+      ctx.save();
+      ctx.strokeStyle = en.phase === 3 ? 'rgba(255,66,148,0.62)' : 'rgba(223,105,255,0.48)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, -43 + hover, 15, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      drawCapsule(ctx, -8.5, -45 + hover, 17, 13.5, 3, '#3b1f4d', INK, 1.4);
+      drawPoly(ctx, [[-9.5, -41 + hover], [-13, -53 + hover], [-4, -45 + hover], [0, -58 + hover], [4, -45 + hover], [13, -53 + hover], [9.5, -41 + hover]], '#f2b84b', INK, 1.1);
       ctx.fillStyle = '#0d0414';
-      ctx.fillRect(-5, -38 + hover, 10, 5);
+      ctx.fillRect(-5.5, -39 + hover, 11, 5.2);
       ctx.fillStyle = en.phase === 3 ? '#ff3b8e' : '#e08cff';
-      ctx.fillRect(-4, -37 + hover, 3, 2.5);
-      ctx.fillRect(1, -37 + hover, 3, 2.5);
+      ctx.fillRect(-4.2, -37.5 + hover, 3.2, 2.6);
+      ctx.fillRect(1, -37.5 + hover, 3.2, 2.6);
       // Void Scepter
       ctx.save();
-      ctx.translate(15, -22 + hover);
+      ctx.translate(16, -22 + hover);
       ctx.rotate(swing * 0.4);
       ctx.fillStyle = '#1f1029';
-      ctx.fillRect(-1.5, -20, 3, 36);
-      ctx.fillStyle = '#df69ff';
+      ctx.fillRect(-1.6, -22, 3.2, 38);
+      ctx.fillStyle = wingGlow;
       ctx.beginPath();
-      ctx.arc(0, -22, 5.5, 0, Math.PI * 2);
+      ctx.arc(0, -24, 6, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.1;
       ctx.stroke();
+      ctx.restore();
       ctx.restore();
       break;
     }

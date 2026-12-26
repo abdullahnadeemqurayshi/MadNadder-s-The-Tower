@@ -34,6 +34,8 @@ interface Ramp {
 
 function rarityRamp(rarity?: Rarity, fallback?: Ramp): Ramp {
   switch (rarity) {
+    case 'transcendent':
+      return { deep: '#12071f', lo: '#4b167a', mid: '#a84cff', hi: '#e0a6ff', spec: '#fff0ff', trim: '#ffd8ff' };
     case 'boss':
       return { deep: '#3b1504', lo: '#913808', mid: '#e87924', hi: '#ffb961', spec: '#fff0c7', trim: '#ffe49e' };
     case 'mythic':
@@ -281,7 +283,183 @@ function drawWeapon(
   const elemMeta = element ? ELEMENT_META[element] : null;
   const edgeGlow =
     elemMeta?.bladeTint ??
-    (weapon.rarity === 'boss' || weapon.rarity === 'mythic' ? ramp.spec : null);
+    (weapon.rarity === 'boss' || weapon.rarity === 'mythic' || weapon.rarity === 'transcendent' ? ramp.spec : null);
+
+  // Bespoke Transcendent Weapon silhouettes & living auras (Patch 0.06a)
+  if (weapon.transcendentId === 'zaori_demiurge_blade') {
+    // Obsidian-black greatsword with glowing violet edge outline and rising dark-purple void wisps
+    drawCapsule(ctx, -1.2, 0, 2.4, 5.2, 0.7, '#1b0d2c', '#c85cff', 0.9);
+    drawOutlinedPoly(
+      ctx,
+      [
+        [-3.2, -1.2],
+        [3.2, -1.2],
+        [2.5, -18.2],
+        [0, -23.0],
+        [-2.5, -18.2],
+      ],
+      '#12091d',
+      '#d170ff',
+      1.3
+    );
+    ctx.fillStyle = '#5e1a99';
+    ctx.fillRect(-0.6, -19.5, 1.2, 16.5);
+    drawOutlinedPoly(
+      ctx,
+      [
+        [-5.6, -2.8],
+        [-3.6, -0.4],
+        [0, 0.5],
+        [3.6, -0.4],
+        [5.6, -2.8],
+        [3.2, -2.2],
+        [0, -1.5],
+        [-3.2, -2.2],
+      ],
+      '#240e3d',
+      '#df94ff',
+      1.0
+    );
+    ctx.save();
+    for (let i = 0; i < 4; i++) {
+      const ph = (t * 2.2 + i * 0.25) % 1;
+      const py = -3 - ph * 19;
+      const px = Math.sin(t * 7 + i * 2.1) * 3.4;
+      ctx.globalAlpha = (1 - ph) * 0.95;
+      ctx.fillStyle = '#12061e';
+      ctx.strokeStyle = '#d47aff';
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.arc(px, py, 1.7 - ph * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (weapon.transcendentId === 'khan_warhammer') {
+    // Massive crimson-stained iron polearm warhammer
+    drawCapsule(ctx, -1.1, -17.0, 2.2, 23.0, 0.7, '#4a2b20', INK, 1.0);
+    ctx.fillStyle = '#d99a3e';
+    ctx.fillRect(-1.2, -9.0, 2.4, 1.5);
+    ctx.fillRect(-1.2, 0.5, 2.4, 1.5);
+    drawOutlinedPoly(
+      ctx,
+      [
+        [-5.8, -19.2],
+        [5.8, -19.2],
+        [6.4, -15.5],
+        [5.8, -12.6],
+        [-5.8, -12.6],
+        [-6.4, -15.5],
+      ],
+      '#5c6373',
+      INK,
+      1.15
+    );
+    // Crimson blood-soaked hammer faces & top spike
+    ctx.fillStyle = '#c91435';
+    ctx.fillRect(-5.6, -18.5, 2.0, 5.2);
+    ctx.fillRect(3.6, -18.5, 2.0, 5.2);
+    drawOutlinedPoly(ctx, [[-1.6, -19.0], [0, -23.2], [1.6, -19.0]], '#a31531', INK, 0.9);
+    ctx.save();
+    for (let i = 0; i < 2; i++) {
+      const ph = (t * 1.8 + i * 0.5) % 1;
+      ctx.globalAlpha = 1 - ph;
+      ctx.fillStyle = '#ff264c';
+      ctx.beginPath();
+      ctx.arc((i === 0 ? -4.5 : 4.5), -12.2 + ph * 8, 1.05, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (weapon.transcendentId === 'club_and_spades') {
+    // Giant spiked obsidian-iron war club crackling with lightning arcs
+    drawCapsule(ctx, -1.2, -4.0, 2.4, 9.6, 0.7, '#4f311d', INK, 1.0);
+    drawOutlinedPoly(
+      ctx,
+      [
+        [-2.2, -4.0],
+        [2.2, -4.0],
+        [4.8, -15.8],
+        [3.6, -21.2],
+        [-3.6, -21.2],
+        [-4.8, -15.8],
+      ],
+      '#282d3b',
+      INK,
+      1.2
+    );
+    // Heavy metallic spikes
+    const spikes: [number, number, number][] = [
+      [-4.6, -14.0, -7.2],
+      [4.6, -14.0, 7.2],
+      [-4.4, -18.2, -7.4],
+      [4.4, -18.2, 7.4],
+    ];
+    for (const [bx, by, tx] of spikes) {
+      drawOutlinedPoly(ctx, [[bx, by - 1.3], [tx, by], [bx, by + 1.3]], '#cad6eb', INK, 0.75);
+    }
+    // Crackling animated lightning sparks dancing across the spikes
+    ctx.save();
+    ctx.strokeStyle = Math.sin(t * 26) > 0 ? '#fff58a' : '#6be0ff';
+    ctx.lineWidth = 1.05;
+    ctx.globalAlpha = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(-6.2, -14 + Math.sin(t * 32) * 1.2);
+    ctx.lineTo(-1.0, -16.8 + Math.cos(t * 29) * 1.6);
+    ctx.lineTo(2.4, -15.2 + Math.sin(t * 35) * 1.4);
+    ctx.lineTo(6.4, -18.0 + Math.cos(t * 31) * 1.2);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  if (weapon.transcendentId === 'washing_pole') {
+    // Impossibly long river-steel odachi blade with shimmering water/wave gleam
+    drawCapsule(ctx, -0.9, 0.2, 1.8, 5.2, 0.6, '#23364a', INK, 0.9);
+    drawOutlinedPoly(
+      ctx,
+      [
+        [-3.0, -0.6],
+        [3.0, -0.6],
+        [2.6, -1.6],
+        [-2.6, -1.6],
+      ],
+      '#d9b86c',
+      INK,
+      0.85
+    );
+    drawOutlinedPoly(
+      ctx,
+      [
+        [-1.3, -1.4],
+        [1.1, -1.4],
+        [1.5, -19.0],
+        [0.4, -27.5],
+        [-0.9, -20.5],
+      ],
+      '#d8f4ff',
+      '#1e6291',
+      1.0
+    );
+    ctx.fillStyle = '#52d6ff';
+    ctx.fillRect(-0.2, -23.0, 0.85, 20.5);
+    ctx.save();
+    for (let i = 0; i < 3; i++) {
+      const ph = (t * 2.5 + i * 0.33) % 1;
+      ctx.globalAlpha = (1 - ph) * 0.85;
+      ctx.fillStyle = i % 2 === 0 ? '#7ceeff' : '#ffffff';
+      ctx.beginPath();
+      ctx.arc(Math.sin(t * 9 + i * 2) * 2.1, -3 - ph * 22, 1.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
 
   if (spriteKey === 'item_staff' || spriteKey === 'item_wand') {
     const isWand = spriteKey === 'item_wand' || weapon.weaponType === 'wand';
