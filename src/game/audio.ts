@@ -336,6 +336,7 @@ const TRACKS: Record<MusicMood, TrackData> = {
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private musicDry: GainNode | null = null;
   private musicGain: GainNode | null = null;
   private musicEchoSend: GainNode | null = null;
   private sfxGain: GainNode | null = null;
@@ -343,8 +344,8 @@ export class AudioEngine {
   private step = 0;
   private mood: MusicMood = 'menu';
   private settings: Pick<Settings, 'masterVol' | 'musicVol' | 'sfxVol' | 'spatialAudio' | 'muted'> = {
-    masterVol: 0.78,
-    musicVol: 0.56,
+    masterVol: 0.8,
+    musicVol: 0.6,
     sfxVol: 0.85,
     spatialAudio: true,
     muted: false,
@@ -364,6 +365,8 @@ export class AudioEngine {
       if (!AC) return;
       this.ctx = new AC();
       this.masterGain = this.ctx.createGain();
+      this.musicDry = this.ctx.createGain();
+      this.musicDry.gain.value = 1;
       this.musicGain = this.ctx.createGain();
       this.sfxGain = this.ctx.createGain();
 
@@ -428,13 +431,16 @@ export class AudioEngine {
         wetR.connect(comp);
       }
 
-      this.musicGain.connect(comp);
-      comp.connect(this.masterGain);
+      // Route BOTH dry music and cathedral reverb through comp -> musicGain -> masterGain
+      // so Music Volume scales/mutes the entire music mix including reverb tails
+      this.musicDry.connect(comp);
+      comp.connect(this.musicGain);
+      this.musicGain.connect(this.masterGain);
       this.sfxGain.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
 
       this.unlocked = true;
-      this.applyVolumes();
+      this.applyVolumes(true);
       this.ctx.addEventListener?.('statechange', () => {
         if (this.ctx?.state === 'running') {
           this.flushSequencerIfIdle();
@@ -469,13 +475,30 @@ export class AudioEngine {
     else this.setMood('floor_crypt');
   }
 
-  private applyVolumes(): void {
+  private taperVolume(v: number): number {
+    const clamped = Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0;
+    return clamped <= 0.001 ? 0 : Math.pow(clamped, 1.6);
+  }
+
+  private applyVolumes(immediate = false): void {
     if (!this.ctx || !this.masterGain || !this.musicGain || !this.sfxGain) return;
     const now = this.ctx.currentTime;
-    const master = this.settings.muted ? 0 : Math.max(0, Math.min(1, this.settings.masterVol));
-    this.masterGain.gain.setTargetAtTime(master, now, 0.04);
-    this.musicGain.gain.setTargetAtTime(this.settings.musicVol * 0.5, now, 0.05);
-    this.sfxGain.gain.setTargetAtTime(this.settings.sfxVol, now, 0.03);
+    const master = this.settings.muted ? 0 : this.taperVolume(this.settings.masterVol);
+    const music = this.settings.muted ? 0 : this.taperVolume(this.settings.musicVol) * 0.65;
+    const sfx = this.settings.muted ? 0 : this.taperVolume(this.settings.sfxVol) * 0.95;
+
+    const setSmooth = (param: AudioParam, target: number) => {
+      param.cancelScheduledValues(now);
+      if (immediate) {
+        param.setValueAtTime(target, now);
+      } else {
+        param.setTargetAtTime(target, now, target === 0 ? 0.015 : 0.03);
+      }
+    };
+
+    setSmooth(this.masterGain.gain, master);
+    setSmooth(this.musicGain.gain, music);
+    setSmooth(this.sfxGain.gain, sfx);
   }
 
   private flushSequencerIfIdle(): void {
@@ -495,8 +518,10 @@ export class AudioEngine {
       const tr = TRACKS[this.mood];
       const stepMs = (60 / tr.bpm / 2) * 1000;
       const stepSec = stepMs / 1000;
-      if (this.ctx && this.musicGain && this.ctx.state === 'running') {
-        if (!this.settings.muted) {
+      if (this.ctx && this.musicDry && this.ctx.state === 'running') {
+        const musicAudible =
+          !this.settings.muted && this.settings.masterVol > 0.001 && this.settings.musicVol > 0.001;
+        if (musicAudible) {
           const now = this.ctx.currentTime;
           const i = this.step % tr.lead.length;
           const gr = tr.grandeur;
@@ -567,7 +592,7 @@ export class AudioEngine {
     sendEcho = false,
     attack = 0.014
   ): void {
-    if (!this.ctx || !this.musicGain) return;
+    if (!this.ctx || !this.musicDry) return;
     const osc = this.ctx.createOscillator();
     const flt = this.ctx.createBiquadFilter();
     const g = this.ctx.createGain();
@@ -585,10 +610,10 @@ export class AudioEngine {
       const p = this.ctx.createStereoPanner();
       p.pan.value = pan;
       g.connect(p);
-      p.connect(this.musicGain);
+      p.connect(this.musicDry);
       if (sendEcho && this.musicEchoSend) p.connect(this.musicEchoSend);
     } else {
-      g.connect(this.musicGain);
+      g.connect(this.musicDry);
       if (sendEcho && this.musicEchoSend) g.connect(this.musicEchoSend);
     }
     osc.start(now);
@@ -596,7 +621,7 @@ export class AudioEngine {
   }
 
   private playBrassChord(notes: number[], dur: number, amp: number, now: number): void {
-    if (!this.ctx || !this.musicGain) return;
+    if (!this.ctx || !this.musicDry) return;
     notes.forEach((f, idx) => {
       if (f <= 0) return;
       const pan = notes.length === 1 ? 0 : -0.52 + (idx / (notes.length - 1)) * 1.04;
@@ -619,10 +644,10 @@ export class AudioEngine {
         const p = this.ctx!.createStereoPanner();
         p.pan.value = pan;
         g.connect(p);
-        p.connect(this.musicGain!);
+        p.connect(this.musicDry!);
         if (this.musicEchoSend) p.connect(this.musicEchoSend);
       } else {
-        g.connect(this.musicGain!);
+        g.connect(this.musicDry!);
         if (this.musicEchoSend) g.connect(this.musicEchoSend);
       }
       osc.start(now);
@@ -631,7 +656,7 @@ export class AudioEngine {
   }
 
   private playChoirPad(freq: number, dur: number, amp: number, now: number): void {
-    if (!this.ctx || !this.musicGain || freq <= 0) return;
+    if (!this.ctx || !this.musicDry || freq <= 0) return;
     const osc = this.ctx.createOscillator();
     const osc2 = this.ctx.createOscillator();
     const formant = this.ctx.createBiquadFilter();
@@ -650,7 +675,7 @@ export class AudioEngine {
     osc.connect(formant);
     osc2.connect(formant);
     formant.connect(g);
-    g.connect(this.musicGain);
+    g.connect(this.musicDry);
     if (this.musicEchoSend) g.connect(this.musicEchoSend);
     osc.start(now);
     osc2.start(now);
@@ -659,7 +684,7 @@ export class AudioEngine {
   }
 
   private playTimpani(freq: number, now: number, amp: number): void {
-    if (!this.ctx || !this.musicGain) return;
+    if (!this.ctx || !this.musicDry) return;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'triangle';
@@ -669,14 +694,14 @@ export class AudioEngine {
     g.gain.linearRampToValueAtTime(amp, now + 0.012);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.56);
     osc.connect(g);
-    g.connect(this.musicGain);
+    g.connect(this.musicDry);
     if (this.musicEchoSend) g.connect(this.musicEchoSend);
     osc.start(now);
     osc.stop(now + 0.6);
   }
 
   private playCymbal(now: number, amp: number): void {
-    if (!this.ctx || !this.musicGain) return;
+    if (!this.ctx || !this.musicDry) return;
     const dur = 0.62;
     const len = Math.floor(this.ctx.sampleRate * dur);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
@@ -692,13 +717,13 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
     src.connect(flt);
     flt.connect(g);
-    g.connect(this.musicGain);
+    g.connect(this.musicDry);
     if (this.musicEchoSend) g.connect(this.musicEchoSend);
     src.start(now);
   }
 
   private playDrumKick(now: number): void {
-    if (!this.ctx || !this.musicGain) return;
+    if (!this.ctx || !this.musicDry) return;
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     osc.type = 'sine';
@@ -707,13 +732,13 @@ export class AudioEngine {
     g.gain.setValueAtTime(0.28, now);
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
     osc.connect(g);
-    g.connect(this.musicGain);
+    g.connect(this.musicDry);
     osc.start(now);
     osc.stop(now + 0.17);
   }
 
   private playDrumSnare(now: number): void {
-    if (!this.ctx || !this.musicGain) return;
+    if (!this.ctx || !this.musicDry) return;
     const len = Math.floor(this.ctx.sampleRate * 0.08);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buf.getChannelData(0);
@@ -728,12 +753,12 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.08);
     src.connect(flt);
     flt.connect(g);
-    g.connect(this.musicGain);
+    g.connect(this.musicDry);
     src.start(now);
   }
 
   private playDrumHat(now: number): void {
-    if (!this.ctx || !this.musicGain) return;
+    if (!this.ctx || !this.musicDry) return;
     const len = Math.floor(this.ctx.sampleRate * 0.025);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buf.getChannelData(0);
@@ -748,7 +773,7 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(0.0001, now + 0.025);
     src.connect(flt);
     flt.connect(g);
-    g.connect(this.musicGain);
+    g.connect(this.musicDry);
     src.start(now);
   }
 
@@ -778,7 +803,15 @@ export class AudioEngine {
     relX = 0,
     dist = 0
   ): void {
-    if (!this.ctx || this.ctx.state !== 'running' || this.settings.muted) return;
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      this.settings.muted ||
+      this.settings.masterVol <= 0.001 ||
+      this.settings.sfxVol <= 0.001
+    ) {
+      return;
+    }
     const out = this.createSpatialOut(relX, dist);
     if (!out) return;
     const now = this.ctx.currentTime;
@@ -799,7 +832,15 @@ export class AudioEngine {
   }
 
   playNoise(dur = 0.09, vol = 0.12, filterFreq = 900, relX = 0, dist = 0): void {
-    if (!this.ctx || this.ctx.state !== 'running' || this.settings.muted) return;
+    if (
+      !this.ctx ||
+      this.ctx.state !== 'running' ||
+      this.settings.muted ||
+      this.settings.masterVol <= 0.001 ||
+      this.settings.sfxVol <= 0.001
+    ) {
+      return;
+    }
     const out = this.createSpatialOut(relX, dist);
     if (!out) return;
     const bufferSize = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
@@ -937,6 +978,41 @@ export class AudioEngine {
     this.playTone(190, 420, 0.22, 'triangle', 0.12, relX, dist);
     this.sub('Ancient brazier flares alight', '#ffae42');
   }
+  sfxPunch(relX = 0, dist = 0): void {
+    this.playNoise(0.055, 0.14, 540, relX, dist);
+    this.playTone(160, 58, 0.08, 'triangle', 0.12, relX, dist);
+  }
+  sfxBowShot(relX = 0, dist = 0): void {
+    this.playNoise(0.04, 0.08, 2200, relX, dist);
+    this.playTone(540, 210, 0.09, 'triangle', 0.09, relX, dist);
+  }
+  sfxCampfireSave(): void {
+    this.playNoise(0.16, 0.09, 750);
+    [392, 493.88, 587.33, 783.99].forEach((f, i) => {
+      setTimeout(() => this.playTone(f, f * 1.005, 0.22, 'triangle', 0.11), i * 75);
+    });
+    this.sub('Progress saved at campfire hearth', '#ffbd59');
+  }
+  sfxTrapSnap(relX = 0, dist = 0): void {
+    this.playNoise(0.1, 0.16, 1750, relX, dist);
+    this.playTone(260, 88, 0.14, 'sawtooth', 0.12, relX, dist);
+    this.sub('Floor trap snaps!', '#ff7070');
+  }
+  sfxPuzzlePlate(step: number, reset = false): void {
+    if (reset) {
+      this.playTone(190, 120, 0.2, 'sawtooth', 0.09);
+      this.sub('Rune sequence reset', '#ff7e7e');
+    } else {
+      const f = [440, 554.37, 659.25][Math.max(0, Math.min(2, step - 1))];
+      this.playTone(f, f * 1.02, 0.18, 'triangle', 0.11);
+    }
+  }
+  sfxPuzzleSolve(): void {
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+      setTimeout(() => this.playTone(f, f, 0.24, 'triangle', 0.12), i * 80);
+    });
+    this.sub('Vault rune seal unlatched!', '#6bf29c');
+  }
   sfxNpcSpeak(voice: NpcVoiceId, jitter = 0): void {
     const j = 1 + (jitter - 0.5) * 0.12;
     switch (voice) {
@@ -972,10 +1048,12 @@ export class AudioEngine {
       clearTimeout(this.musicTimer);
       this.musicTimer = null;
     }
+    this.onSubtitle = undefined;
     try {
       this.ctx?.close();
     } catch {
       // ignore
     }
+    this.ctx = null;
   }
 }

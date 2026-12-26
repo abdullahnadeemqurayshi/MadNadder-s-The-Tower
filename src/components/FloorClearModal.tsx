@@ -46,7 +46,7 @@ export function FloorClearModal({
           </div>
           <div className="bg-[#0e0c14] border border-[#252130] p-3">
             <div className="font-mono-tab text-lg font-bold text-[#5ec97e]">+{s.skillPointAwarded}</div>
-            <div className="text-[11px] text-[#8e889e]">Skill Points</div>
+            <div className="text-[11px] text-[#8e889e]">Mastery Pts</div>
           </div>
         </div>
 
@@ -64,7 +64,7 @@ export function FloorClearModal({
             className="flex items-center justify-center gap-2 py-2.5 px-3 bg-[#1a1724] hover:bg-[#231f30] border border-[#322c42] text-xs text-[#e7e4ec] cursor-pointer"
           >
             <GitBranch className="w-3.5 h-3.5" />
-            Skill Tree ({snap.skillPoints} SP)
+            Weapon Mastery ({snap.activeWeaponMastery.points} MP{snap.statPoints > 0 ? ` · ${snap.statPoints} Stat` : ''})
           </button>
           {s.hasShop && (
             <button

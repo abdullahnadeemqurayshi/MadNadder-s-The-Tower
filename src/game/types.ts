@@ -1,8 +1,36 @@
 export type ClassId = 'warrior' | 'mage' | 'rogue';
+export type WeaponTreeId =
+  | 'greatsword'
+  | 'sword'
+  | 'polearm'
+  | 'mace'
+  | 'dagger'
+  | 'staff'
+  | 'wand'
+  | 'bow'
+  | 'crossbow'
+  | 'shield'
+  | 'unarmed';
+export type StatAllocKey =
+  | 'vitality'
+  | 'might'
+  | 'arcana'
+  | 'guard'
+  | 'agility'
+  | 'precision'
+  | 'spirit';
+export interface WeaponMasteryState {
+  level: number;
+  xp: number;
+  points: number;
+  ranks: Record<string, number>;
+  unlockedAbilities: string[];
+  equippedAbilities: (string | null)[];
+}
 export type DifficultyId = 'apprentice' | 'warden' | 'torment';
-export type GameMode = 'menu' | 'play' | 'floorClear' | 'paused' | 'victory' | 'gameOver';
+export type GameMode = 'menu' | 'loading' | 'play' | 'floorClear' | 'paused' | 'victory' | 'gameOver';
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic' | 'boss';
-export type EquipSlot = 'weapon' | 'offhand' | 'armor' | 'helmet' | 'ring' | 'amulet';
+export type EquipSlot = 'weapon' | 'offhand' | 'armor' | 'helmet' | 'boots' | 'ring' | 'amulet';
 
 export type ElementType = 'fire' | 'frost' | 'lightning' | 'venom' | 'void';
 export type SocketKind = 'elemental' | 'passive' | 'ability' | 'ascended';
@@ -46,6 +74,9 @@ export type WeaponType =
   | 'halberd'
   | 'zweihander'
   | 'staff'
+  | 'wand'
+  | 'bow'
+  | 'crossbow'
   | 'shield'
   | 'grimoire';
 
@@ -379,6 +410,7 @@ export interface Enemy {
   isMiniBoss: boolean;
   isBoss: boolean;
   isMimic: boolean;
+  isHorde?: boolean;
   hitFlash: number;
   facing: number;
   animTime: number;
@@ -437,6 +469,7 @@ export interface Chest {
   rarity: Rarity;
   isTrap?: boolean;
   twitchTimer?: number;
+  lockedByPuzzleId?: string;
 }
 
 export interface Lever {
@@ -452,6 +485,52 @@ export interface Brazier {
   y: number;
   lit: boolean;
 }
+
+export interface Campfire {
+  id: string;
+  x: number;
+  y: number;
+  usedHeal?: boolean;
+  lit: boolean;
+  isCheckpoint?: boolean;
+}
+
+export type TrapKind = 'spike' | 'flame' | 'void_snare';
+
+export interface FloorTrap {
+  id: string;
+  x: number;
+  y: number;
+  kind: TrapKind;
+  phaseOffset: number;
+  state: 'idle' | 'telegraph' | 'active' | 'cooldown';
+  timer: number;
+  armed: boolean;
+  hidden?: boolean;
+  revealedTimer?: number;
+}
+
+export interface PuzzlePlate {
+  id: string;
+  index: number; // 1, 2, 3
+  x: number;
+  y: number;
+  activated: boolean;
+  flashTimer: number;
+}
+
+export interface FloorPuzzle {
+  id: string;
+  x: number;
+  y: number;
+  solved: boolean;
+  step: number; // next expected plate index (1..3)
+  resetFlash: number;
+  plates: PuzzlePlate[];
+  rewardChestId: string;
+}
+
+export type CombatStyle = 'melee' | 'ranged' | 'unarmed' | 'shield_bash';
 
 export interface Prop {
   x: number;
@@ -539,6 +618,16 @@ export interface HudSnapshot {
   hasMerchant: boolean;
   merchantNearby: boolean;
   stairsNearby: boolean;
+  campfireNearby: boolean;
+  hasCheckpoint: boolean;
+  checkpointFloor: number | null;
+  campfirePrompt: {
+    campfireId: string;
+    floor: number;
+    floorName: string;
+    hasExistingSave: boolean;
+    checkpointAlreadySet: boolean;
+  } | null;
   hp: number;
   maxHp: number;
   mana: number;
@@ -549,6 +638,16 @@ export interface HudSnapshot {
   gold: number;
   potions: number;
   skillPoints: number;
+  statPoints: number;
+  allocatedStats: Record<StatAllocKey, number>;
+  activeWeaponTreeId: WeaponTreeId;
+  activeWeaponMastery: {
+    level: number;
+    xp: number;
+    xpToNext: number;
+    points: number;
+  };
+  weaponMastery: Record<WeaponTreeId, WeaponMasteryState>;
   stats: ComputedStats;
   equipped: Partial<Record<EquipSlot, Item>>;
   inventory: Item[];
@@ -563,6 +662,8 @@ export interface HudSnapshot {
   weaponElement: ElementType | null;
   weaponAffinityStatus: 'matched' | 'mismatched' | 'neutral';
   weaponAffinityLabel: string;
+  combatStyle: CombatStyle;
+  offhandLockedByHeavyShield: boolean;
   dualWielding: boolean;
   shieldBashActive: boolean;
   companion: CompanionHudState;
@@ -594,6 +695,13 @@ export interface HudSnapshot {
     hasShop: boolean;
     wasBoss: boolean;
   } | null;
+  loadingState: {
+    progress: number; // 0..100
+    phase: string;
+    floor: number;
+    floorName: string;
+    tip: string;
+  } | null;
   settings: Settings;
   activeResolution: { width: number; height: number };
 }
@@ -621,4 +729,10 @@ export interface SaveState {
   difficulty: DifficultyId;
   companionMode?: CompanionMode;
   companionUnlocked?: boolean;
+  savedAtCamp?: boolean;
+  checkpointCampfireId?: string;
+  runSeed?: number;
+  statPoints?: number;
+  allocatedStats?: Partial<Record<StatAllocKey, number>>;
+  weaponMastery?: Partial<Record<WeaponTreeId, WeaponMasteryState>>;
 }

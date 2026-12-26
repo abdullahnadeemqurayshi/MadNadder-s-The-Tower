@@ -181,7 +181,7 @@ export function FullMapModal({ snap, drawMap, onClose }: FullMapModalProps) {
             ref={canvasRef}
             width={960}
             height={640}
-            className="pixelated max-w-full max-h-full aspect-[480/320] w-auto h-full border border-[#2d263d] shadow-[0_0_40px_rgba(0,0,0,0.8)] bg-[#06050a]"
+            className="pixelated max-w-full max-h-full aspect-[220/140] w-auto h-full border border-[#2d263d] shadow-[0_0_40px_rgba(0,0,0,0.8)] bg-[#06050a]"
             style={{
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
               transformOrigin: 'center center',
@@ -221,6 +221,14 @@ export function FullMapModal({ snap, drawMap, onClose }: FullMapModalProps) {
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 bg-[#ff9b3d] inline-block" />
               Lever / Brazier
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 bg-[#ff9b42] inline-block" />
+              Campfire
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="w-2.5 h-2.5 bg-[#c77dff] inline-block" />
+              Puzzle
             </span>
             <span className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 bg-[#e04156] inline-block" />

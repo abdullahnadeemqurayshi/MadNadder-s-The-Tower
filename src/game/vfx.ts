@@ -21,7 +21,9 @@ export type VfxKind =
   | 'spear_thrust'
   | 'mace_slam'
   | 'impact_star'
-  | 'muzzle_flash';
+  | 'muzzle_flash'
+  | 'fist_punch'
+  | 'trap_burst';
 
 export interface AttackVfx {
   kind: VfxKind;
@@ -801,6 +803,53 @@ export function drawAttackVfx(
         x.beginPath();
         x.arc(Math.cos(a) * d, Math.sin(a) * d * 0.68 - Math.sin(t * Math.PI) * 5, (1 - t * 0.4) * 3.2, 0, Math.PI * 2);
         x.fill();
+      }
+      break;
+    }
+
+    case 'fist_punch': {
+      x.translate(v.x, v.y);
+      x.rotate(v.angle);
+      const thrust = ease * (v.radius * 0.72);
+      // Snap knuckle shockwave crescent
+      x.globalAlpha = alpha * 0.9;
+      x.strokeStyle = v.color || '#fff0b8';
+      x.lineWidth = (1 - t * 0.6) * 3.4;
+      x.beginPath();
+      x.arc(thrust, 0, 8 + t * 5, -0.95, 0.95);
+      x.stroke();
+      // Speed punch streaks
+      x.strokeStyle = '#ffffff';
+      x.lineWidth = 1.6;
+      for (const yy of [-4, 0, 4]) {
+        x.beginPath();
+        x.moveTo(2, yy);
+        x.lineTo(thrust + 6 - Math.abs(yy) * 0.5, yy);
+        x.stroke();
+      }
+      // Core impact flash
+      if (t < 0.55) {
+        x.fillStyle = '#fff9d6';
+        x.beginPath();
+        x.arc(thrust + 4, 0, (1 - t / 0.55) * 4.5, 0, Math.PI * 2);
+        x.fill();
+      }
+      break;
+    }
+
+    case 'trap_burst': {
+      x.translate(v.x, v.y);
+      x.globalAlpha = alpha * 0.85;
+      x.strokeStyle = v.color;
+      x.lineWidth = (1 - t) * 3 + 0.8;
+      x.beginPath();
+      x.arc(0, 0, v.radius * (0.4 + ease * 0.65), 0, Math.PI * 2);
+      x.stroke();
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 + v.angle;
+        const d = ease * v.radius;
+        x.fillStyle = i % 2 === 0 ? v.color : '#fff0b8';
+        x.fillRect(Math.cos(a) * d - 1.5, Math.sin(a) * d - 1.5, 3, 3);
       }
       break;
     }

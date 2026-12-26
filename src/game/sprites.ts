@@ -1710,11 +1710,104 @@ export function initSprites(): void {
     '................',
     '................',
   ], { k: INK, b: '#2b4f99', c: '#4c7be0', d: '#192f5e', g: '#f2c15a', w: '#99d1ff' });
+
+  bake('item_bow', [
+    '......kkkk......',
+    '....kkwwwwkk....',
+    '...kwbkkkkswk...',
+    '..kwbk....kssk..',
+    '.kwbk......ksk..',
+    '.kwk.......ksk..',
+    '.kwk.......ksk..',
+    '.kwbk......ksk..',
+    '..kwbk....kssk..',
+    '...kwbkkkkswk...',
+    '....kkwwwwkk....',
+    '......kkkk......',
+  ], { k: INK, w: '#8a562d', b: '#c28046', s: '#dbe6f2' });
+
+  bake('item_crossbow', [
+    '........kkkk....',
+    '.......kssssk...',
+    '....kkkssllsk...',
+    '..kkwwksssskk...',
+    '.kwwbwwkkggsk...',
+    '.kwwwwwkggksk...',
+    '..kkwwksskksk...',
+    '....kggk.kssk...',
+    '...kwbk...kkk...',
+    '..kwbk..........',
+    '..kkk...........',
+    '................',
+  ], { k: INK, w: '#784824', b: '#b5743e', s: '#7d8a9e', l: '#dce6f5', g: '#d99a3e' });
+
+  bake('item_wand', [
+    '........kkk.....',
+    '.......kllck....',
+    '.......kccck....',
+    '......kgggk.....',
+    '.....kwwgk......',
+    '....kwwk........',
+    '...kwwk.........',
+    '..kwwk..........',
+    '.kggk...........',
+    '.kkk............',
+    '................',
+    '................',
+  ], { k: INK, c: '#75bfff', l: '#e0f4ff', g: '#e2a93b', w: '#6e4225' });
+
+  bake('item_boots', [
+    '..kkkk....kkkk..',
+    '.kbbbbk..kbbbbk.',
+    '.kblbbk..kblbbk.',
+    '.kblbbk..kblbbk.',
+    '.kggggk..kggggk.',
+    '.kbbbbk..kbbbbk.',
+    '.kbllbbkkbbllbk.',
+    '.kbbbbbkkkbbllk.',
+    '.kddbbbb..kddbk.',
+    'kdddblbk..kdddbk',
+    'kddddddk..kddddk',
+    '.kkkkkk....kkkkk',
+  ], { k: INK, b: '#8f5832', l: '#c4834e', d: '#4f2c17', g: '#e0af4c' });
+
+  bake('item_greaves', [
+    '..kkkk....kkkk..',
+    '.kssssk..kssssk.',
+    '.kswwsk..kswwsk.',
+    '.kssssk..kssssk.',
+    '.kggggk..kggggk.',
+    '.kssddk..kssddk.',
+    '.kswssk..kswssk.',
+    '.kssssk..kssssk.',
+    '.kddsssk.kssddk.',
+    'kddsssskkssssddk',
+    'kdddddk..kdddddk',
+    '.kkkkk....kkkkk.',
+  ], { k: INK, s: '#7d8ca3', w: '#dae4f5', d: '#424c5e', g: '#e6b84d' });
 }
 
 export function getSprite(key: string): HTMLCanvasElement | undefined {
   if (cache.size === 0) initSprites();
   return cache.get(key);
+}
+
+export function getAllSpriteKeys(): string[] {
+  if (cache.size === 0) initSprites();
+  return Array.from(cache.keys());
+}
+
+export function warmSpriteDataUrlBatch(keys: string[], startIndex: number, batchSize: number): number {
+  if (cache.size === 0) initSprites();
+  const end = Math.min(keys.length, startIndex + batchSize);
+  for (let i = startIndex; i < end; i++) {
+    const key = keys[i];
+    if (!dataUrlCache.has(key)) {
+      const cv = cache.get(key);
+      if (cv) dataUrlCache.set(key, cv.toDataURL());
+    }
+  }
+  return end;
 }
 
 export function getSpriteDataUrl(key: string): string {

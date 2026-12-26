@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Maximize2, Minimize2, Settings, Shield, Sparkles, Swords } from 'lucide-react';
+import { Settings, Shield, Sparkles, Swords } from 'lucide-react';
 import { CLASSES, DIFFICULTY_MODS } from '../game/constants';
 import type { ClassId, DifficultyId } from '../game/types';
 import { PixelPortrait } from './PixelPortrait';
@@ -12,8 +12,6 @@ interface MainMenuProps {
   onStart: (classId: ClassId, difficulty: DifficultyId) => void;
   onContinue: () => void;
   onOpenSettings: () => void;
-  isFullscreen?: boolean;
-  onToggleFullscreen?: () => void;
   onHoverSfx?: () => void;
   onClickSfx?: () => void;
   inputDisabled?: boolean;
@@ -77,8 +75,6 @@ export function MainMenu({
   onStart,
   onContinue,
   onOpenSettings,
-  isFullscreen = false,
-  onToggleFullscreen,
   onHoverSfx,
   onClickSfx,
   inputDisabled = false,
@@ -256,24 +252,6 @@ export function MainMenu({
 
       {/* Top Bar */}
       <header data-gp-ignore="1" className="relative z-10 flex items-center justify-end gap-2.5 px-5 pt-5 md:px-8 md:pt-6">
-        {onToggleFullscreen && (
-          <button
-            onMouseEnter={() => onHoverSfx?.()}
-            onClick={() => {
-              onClickSfx?.();
-              onToggleFullscreen();
-            }}
-            title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-            className="snes-btn snes-btn-slate min-h-[40px] flex items-center gap-2 px-3.5 py-2 font-display text-[11px] tracking-wider whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f5c86b]"
-          >
-            {isFullscreen ? (
-              <Minimize2 className="w-3.5 h-3.5 text-[#f0c264]" />
-            ) : (
-              <Maximize2 className="w-3.5 h-3.5 text-[#f0c264]" />
-            )}
-            <span className="hidden sm:inline">{isFullscreen ? 'Windowed' : 'Fullscreen'}</span>
-          </button>
-        )}
         <button
           onMouseEnter={() => onHoverSfx?.()}
           onClick={() => {

@@ -4,11 +4,10 @@ import {
   Backpack,
   Compass,
   Crosshair,
+  Flame,
   Gamepad2,
   GitBranch,
   Map as MapIcon,
-  Maximize2,
-  Minimize2,
   Pause,
   ScrollText,
   Store,
@@ -16,7 +15,7 @@ import {
   VolumeX,
   ArrowUpCircle,
 } from 'lucide-react';
-import { CLASSES } from '../game/constants';
+import { CLASSES, WEAPON_TREES, getAbilityDef } from '../game/constants';
 import type { AbilityDef, HudSnapshot } from '../game/types';
 import { PixelSprite } from './PixelSprite';
 import { AbilityTooltipContent, TooltipShell, useHoverTooltip } from './Tooltip';
@@ -26,6 +25,7 @@ interface HUDProps {
   miniMapRef: React.RefObject<HTMLCanvasElement | null>;
   onOpenInventory: () => void;
   onOpenSkills: () => void;
+  onOpenStats?: () => void;
   onOpenQuests: () => void;
   onOpenShop: () => void;
   onPause: () => void;
@@ -37,8 +37,7 @@ interface HUDProps {
   onAscend: () => void;
   onCycleCompanionMode: () => void;
   onOpenMap?: () => void;
-  isFullscreen?: boolean;
-  onToggleFullscreen?: () => void;
+  onInteractCampfire?: () => void;
   hideToast?: boolean;
 }
 
@@ -47,6 +46,7 @@ export function HUD({
   miniMapRef,
   onOpenInventory,
   onOpenSkills,
+  onOpenStats,
   onOpenQuests,
   onOpenShop,
   onPause,
@@ -58,8 +58,7 @@ export function HUD({
   onAscend,
   onCycleCompanionMode,
   onOpenMap,
-  isFullscreen = false,
-  onToggleFullscreen,
+  onInteractCampfire,
   hideToast,
 }: HUDProps) {
   const cls = CLASSES[snap.classId];
@@ -116,6 +115,17 @@ export function HUD({
               </div>
             </div>
 
+            {snap.statPoints > 0 && (
+              <button
+                type="button"
+                onClick={onOpenStats ?? onOpenSkills}
+                className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 bg-[#152a45] hover:bg-[#1e3a5f] border border-[#5ca8e6] text-[#d6f2ff] text-[10px] font-mono-tab font-bold cursor-pointer transition-colors"
+              >
+                <span>+{snap.statPoints} Stat {snap.statPoints === 1 ? 'Point' : 'Points'}</span>
+                <span className="text-[#72d4ff] uppercase">Tap to Add +</span>
+              </button>
+            )}
+
             {/* HP Bar */}
             <div className="space-y-0.5">
               <div className="flex justify-between text-[10px] font-mono-tab">
@@ -157,12 +167,39 @@ export function HUD({
             </div>
 
             {/* XP Bar */}
-            <div className="h-1 bg-[#1e1a28] overflow-hidden">
-              <div
-                className="h-full bg-[#d99a3e] transition-all duration-200"
-                style={{ width: `${xpPct}%` }}
-              />
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-[9px] font-mono-tab text-[#a9a0bd]">
+                <span>Lv {snap.level} XP</span>
+                <span>{snap.xp}/{snap.xpToNext}</span>
+              </div>
+              <div className="h-1 bg-[#1e1a28] overflow-hidden">
+                <div
+                  className="h-full bg-[#d99a3e] transition-all duration-200"
+                  style={{ width: `${xpPct}%` }}
+                />
+              </div>
             </div>
+
+            {/* Active Weapon Mastery Bar (Patch 0.06) */}
+            {(() => {
+              const wt = WEAPON_TREES[snap.activeWeaponTreeId];
+              const wm = snap.activeWeaponMastery;
+              const wmPct = Math.max(0, Math.min(100, (wm.xp / Math.max(1, wm.xpToNext)) * 100));
+              return (
+                <div className="space-y-0.5">
+                  <div className="flex justify-between text-[9px] font-mono-tab">
+                    <span style={{ color: wt.color }}>{wt.shortName} Lv {wm.level}</span>
+                    <span className="text-[#9b95aa]">{wm.xp}/{wm.xpToNext}</span>
+                  </div>
+                  <div className="h-1 bg-[#1e1a28] overflow-hidden">
+                    <div
+                      className="h-full transition-all duration-200"
+                      style={{ width: `${wmPct}%`, backgroundColor: wt.color }}
+                    />
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* Floor meta text */}
             <div className="flex items-center justify-between text-[10px] text-[#9b95aa] pt-0.5">
@@ -171,25 +208,31 @@ export function HUD({
                 {snap.floorCleared ? 'Portal Open' : `${snap.enemiesRemaining} foes`}
               </span>
             </div>
-            {(snap.floor > 5 || snap.weaponAffinityStatus === 'mismatched' || snap.dualWielding || snap.shieldBashActive || snap.godMode) && (
-              <div className="flex flex-wrap items-center justify-between gap-1 text-[9px] font-mono-tab pt-0.5 border-t border-[#242030]">
-                {snap.godMode && (
-                  <span className="text-[#5ec97e] font-bold">GOD</span>
-                )}
-                {snap.floor > 5 && (
-                  <span className="text-[#ff8585]">Upper Spire</span>
-                )}
-                {snap.dualWielding && (
-                  <span className="text-[#ffe08a]">Dual Wield</span>
-                )}
-                {snap.shieldBashActive && (
-                  <span className="text-[#b8d2ff]">Shield Bash</span>
-                )}
-                {snap.weaponAffinityStatus === 'mismatched' && (
-                  <span className="text-[#ff6b6b]">⚠ Cross-class weapon</span>
-                )}
-              </div>
-            )}
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[9px] font-mono-tab pt-0.5 border-t border-[#242030]">
+              {snap.combatStyle === 'unarmed' && (
+                <span className="text-[#ffd262]">Fists · Unarmed</span>
+              )}
+              {snap.combatStyle === 'ranged' && (
+                <span className="text-[#72d4ff]">Ranged Mode</span>
+              )}
+              {snap.combatStyle === 'melee' && (
+                <span className="text-[#e7dcbe]">Melee Mode</span>
+              )}
+              {snap.combatStyle === 'shield_bash' && (
+                <span className="text-[#b8d2ff]">
+                  {snap.offhandLockedByHeavyShield ? 'Heavy Shield Bash' : 'Shield Bash'}
+                </span>
+              )}
+              {snap.godMode && (
+                <span className="text-[#5ec97e] font-bold">GOD</span>
+              )}
+              {snap.floor > 5 && (
+                <span className="text-[#ff8585]">Upper Spire</span>
+              )}
+              {snap.dualWielding && (
+                <span className="text-[#ffe08a]">Dual Wield</span>
+              )}
+            </div>
             {snap.companion.unlocked && (
               <button
                 onClick={onCycleCompanionMode}
@@ -378,15 +421,6 @@ export function HUD({
                 </span>
               </span>
             )}
-            {onToggleFullscreen && (
-              <button
-                onClick={onToggleFullscreen}
-                title={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
-                className="p-2 bg-[#14121c]/90 border border-[#312d3d] text-[#c7c2d4] hover:border-[#d99a3e] hover:text-[#f5c273] transition-colors cursor-pointer"
-              >
-                {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-              </button>
-            )}
             <button
               onClick={onToggleMute}
               title={snap.settings.muted ? 'Unmute audio' : 'Mute audio'}
@@ -408,7 +442,18 @@ export function HUD({
       {/* Bottom Row: Ability Hotbar, Shop/Ascend Prompt, Menu Shortcuts */}
       <div className="flex flex-col items-center gap-2">
         {/* Contextual quick prompts */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {snap.campfireNearby && onInteractCampfire && (
+            <button
+              onClick={onInteractCampfire}
+              className="pointer-events-auto flex items-center gap-2 px-4 py-2 bg-[#2e1e10] hover:bg-[#3f2915] border border-[#ff9b42] text-[#ffe1b3] text-xs font-medium cursor-pointer"
+            >
+              <Flame className="w-4 h-4 text-[#ff9b42]" />
+              {snap.hasCheckpoint && snap.checkpointFloor === snap.floor
+                ? `Campfire Checkpoint · Save (${isGp ? 'A' : 'E'})`
+                : `Set Checkpoint & Save (${isGp ? 'A' : 'E'})`}
+            </button>
+          )}
           {snap.stairsNearby && (
             <button
               onClick={onAscend}
@@ -418,7 +463,7 @@ export function HUD({
               Ascend to Floor {snap.floor + 1}
             </button>
           )}
-          {snap.hasMerchant && (
+          {snap.hasMerchant && snap.merchantNearby && (
             <button
               onClick={onOpenShop}
               className="pointer-events-auto flex items-center gap-2 px-4 py-2 bg-[#2e2414] hover:bg-[#3d301a] border border-[#d99a3e] text-[#f5d593] text-xs font-medium cursor-pointer"
@@ -450,7 +495,7 @@ export function HUD({
           {/* 4 Customizable Energy Ability Slots */}
           {[0, 1, 2, 3].map((idx) => {
             const abId = snap.equippedAbilities[idx];
-            const ab = abId ? cls.abilities.find((a) => a.id === abId) ?? null : null;
+            const ab = getAbilityDef(abId) ?? null;
             if (!ab) {
               return (
                 <button
@@ -533,9 +578,13 @@ export function HUD({
           >
             <Backpack className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Gear</span>
-            <span className="font-mono-tab text-[10px] text-[#8f88a1]">
-              {invLabel}
-            </span>
+            {snap.statPoints > 0 ? (
+              <span className="font-mono-tab text-[10px] font-bold text-[#72d4ff]">+{snap.statPoints}</span>
+            ) : (
+              <span className="font-mono-tab text-[10px] text-[#8f88a1]">
+                {invLabel}
+              </span>
+            )}
           </button>
 
           <button
@@ -543,9 +592,11 @@ export function HUD({
             className="relative flex items-center gap-1.5 px-3 py-2.5 text-xs bg-[#181521] border border-[#2f2a3e] hover:border-[#d99a3e] text-[#d8d3e3] cursor-pointer whitespace-nowrap"
           >
             <GitBranch className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Skills</span>
-            {snap.skillPoints > 0 ? (
-              <span className="font-mono-tab text-[10px] font-bold text-[#f2b84b]">+{snap.skillPoints}</span>
+            <span className="hidden sm:inline">Mastery</span>
+            {snap.activeWeaponMastery.points > 0 ? (
+              <span className="font-mono-tab text-[10px] font-bold text-[#f2b84b]">+{snap.activeWeaponMastery.points}</span>
+            ) : snap.statPoints > 0 ? (
+              <span className="font-mono-tab text-[10px] font-bold text-[#72d4ff]">+{snap.statPoints}</span>
             ) : (
               <span className="font-mono-tab text-[10px] text-[#8f88a1]">
                 {skillsLabel}

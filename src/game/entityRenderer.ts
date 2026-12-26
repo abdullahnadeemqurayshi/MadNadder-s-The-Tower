@@ -2,7 +2,7 @@
 // Upgrades ALL enemies, bosses, interactable NPCs, and the 3 class companions (Wisp, Squire, Pack Husky)
 // to match the sculpted dark-fantasy 16-bit quality of characterRenderer.ts!
 
-import type { CompanionKind, Enemy, FloorNpc } from './types';
+import type { Campfire, CompanionKind, Enemy, FloorNpc, FloorPuzzle, FloorTrap, PuzzlePlate } from './types';
 
 const INK = '#0e0a1a';
 
@@ -263,6 +263,24 @@ function drawEnemyAmbient(
     ctx.beginPath();
     ctx.arc(0, -10, 17, 0, Math.PI * 2);
     ctx.fill();
+  } else if (en.templateId === 'cinder_imp') {
+    for (let i = 0; i < 3; i++) {
+      const p = (worldTime * 1.1 + i * 0.33) % 1;
+      ctx.fillStyle = i % 2 === 0 ? 'rgba(255,120,40,0.85)' : 'rgba(255,220,120,0.8)';
+      ctx.fillRect(Math.sin(worldTime * 5 + i * 2) * 7, -8 - p * 14, 1.8, 1.8);
+    }
+  } else if (en.templateId === 'abyssal_reaper') {
+    const rg = ctx.createRadialGradient(0, -14, 2, 0, -14, 17);
+    rg.addColorStop(0, 'rgba(182,78,255,0.34)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(0, -14, 17, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (en.templateId === 'carrion_rat') {
+    const p = (worldTime * 1.2 + en.x * 0.1) % 1;
+    ctx.fillStyle = `rgba(120,235,115,${(1 - p) * 0.45})`;
+    ctx.fillRect(-3 + Math.sin(worldTime * 4) * 3, -5 - p * 8, 1.4, 1.4);
   }
   ctx.restore();
 }
@@ -975,6 +993,160 @@ function drawEnemy16BitRaw(
       break;
     }
 
+    case 'carrion_rat': {
+      shadow(ctx, 6.2, 2.3);
+      const scurry = Math.sin(t * 14) * 1.5;
+      // Pink curling tail
+      ctx.strokeStyle = '#a8606e';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-6, -3 + bob * 0.5);
+      ctx.quadraticCurveTo(-11, -5 + Math.sin(t * 9) * 2, -13, -2);
+      ctx.stroke();
+      // Hunchback fur body
+      drawPoly(ctx, [[-6.5, 0], [-7, -5.5 + bob * 0.4], [-2, -8 + bob * 0.4], [5, -6 + bob * 0.4], [7.5, -2.5], [4, 0]], '#594e52', INK);
+      drawPoly(ctx, [[-4, -1.5], [-4.5, -5 + bob * 0.4], [2, -6 + bob * 0.4], [4.5, -3]], '#786b70', '');
+      // Rounded ears + glowing plague eyes + snout
+      drawCapsule(ctx, 1, -8.8 + bob * 0.4, 3, 3, 1.4, '#8a686e', INK, 0.8);
+      ctx.fillStyle = '#8ef567';
+      ctx.fillRect(4, -5.5 + bob * 0.4, 1.8, 1.5);
+      ctx.fillStyle = '#e06b7f';
+      ctx.fillRect(7.2, -3.5 + bob * 0.4, 1.6, 1.6);
+      // Paws
+      ctx.fillStyle = '#a87d82';
+      ctx.fillRect(-4 + scurry * 0.4, -1, 2, 1.5);
+      ctx.fillRect(2 - scurry * 0.4, -1, 2, 1.5);
+      break;
+    }
+
+    case 'bone_hound': {
+      shadow(ctx, 8, 2.8);
+      const run = en.aggro ? Math.sin(t * 12) * 2.2 : 0;
+      drawCapsule(ctx, -6.5 - run * 0.4, -5, 2.4, 5.2, 1, '#b8b09c', INK);
+      drawCapsule(ctx, 3.2 + run * 0.4, -5, 2.4, 5.2, 1, '#d4ccb8', INK);
+      // Ribbed skeletal torso
+      drawPoly(ctx, [[-7, -5], [-6, -11 + bob], [5, -11 + bob], [6, -5]], '#4a433d', INK);
+      ctx.fillStyle = '#e3dac3';
+      for (let i = -4; i <= 3; i += 2.5) ctx.fillRect(i, -10.5 + bob, 1.4, 5);
+      // Exposed spine ridge
+      ctx.fillStyle = '#f2ead5';
+      ctx.fillRect(-5, -12 + bob, 9, 2);
+      // Horned canine skull
+      drawPoly(ctx, [[3.5, -15 + bob], [10.5, -14 + bob], [12.5, -10 + bob], [9.5, -7.5 + bob], [4, -8.5 + bob]], '#e8dfc8', INK);
+      ctx.fillStyle = '#ff5268';
+      ctx.fillRect(7.5, -13 + bob, 2, 1.8);
+      drawPoly(ctx, [[4, -15 + bob], [2, -19 + bob], [6, -15 + bob]], '#9e9278', INK, 0.8);
+      break;
+    }
+
+    case 'cinder_imp': {
+      shadow(ctx, 6.5, 2.6);
+      const hover = Math.sin(t * 6.5) * 2.4 - 4;
+      // Leathery bat wings
+      drawPoly(ctx, [[-2, -12 + hover], [-11, -18 + hover], [-9, -9 + hover], [-3, -8 + hover]], '#78221e', INK);
+      drawPoly(ctx, [[2, -12 + hover], [11, -18 + hover], [9, -9 + hover], [3, -8 + hover]], '#78221e', INK);
+      // Crimson imp body
+      drawCapsule(ctx, -4.5, -14 + hover, 9, 10, 3, '#c73a2c', INK);
+      // Curved horns + grinning glowing eyes
+      drawPoly(ctx, [[-4, -19 + hover], [-7, -24 + hover], [-2, -20 + hover]], '#f2c15a', INK, 0.8);
+      drawPoly(ctx, [[4, -19 + hover], [7, -24 + hover], [2, -20 + hover]], '#f2c15a', INK, 0.8);
+      drawCapsule(ctx, -4.5, -21 + hover, 9, 7.5, 3, '#d94836', INK);
+      ctx.fillStyle = '#fff185';
+      ctx.fillRect(-2.5, -18 + hover, 2, 1.8);
+      ctx.fillRect(1, -18 + hover, 2, 1.8);
+      // Orbiting cinder flame in claw
+      ctx.fillStyle = '#ff9a36';
+      ctx.beginPath();
+      ctx.arc(6.5, -12 + hover, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fff7bd';
+      ctx.fillRect(5.8, -12.7 + hover, 1.4, 1.4);
+      break;
+    }
+
+    case 'chain_gaoler': {
+      shadow(ctx, 9.5, 3.5, 0.5);
+      drawCapsule(ctx, -6 - stride * 0.4, -7, 4.5, 7, 1.5, '#3b3e4a', INK);
+      drawCapsule(ctx, 1.5 + stride * 0.4, -7, 4.5, 7, 1.5, '#2b2d36', INK);
+      // Bulky riveted iron armor
+      drawPoly(ctx, [[-8.5, -6], [-9.5, -21 + bob], [9.5, -21 + bob], [8.5, -6]], '#4f5566', INK, 1.3);
+      ctx.fillStyle = '#8b95ad';
+      ctx.fillRect(-7, -18 + bob, 14, 2);
+      ctx.fillStyle = '#d99a3e';
+      ctx.fillRect(-2, -19 + bob, 4, 3);
+      // Iron cage helm
+      drawCapsule(ctx, -5, -29 + bob, 10, 9, 2.5, '#687085', INK);
+      ctx.fillStyle = '#120f17';
+      ctx.fillRect(-3.5, -26 + bob, 7, 4);
+      ctx.fillStyle = '#ff6b42';
+      ctx.fillRect(-2.2, -25 + bob, 1.8, 1.8);
+      ctx.fillRect(0.6, -25 + bob, 1.8, 1.8);
+      // Heavy iron tower shield on left, spiked mace on right
+      drawCapsule(ctx, -12, -20 + bob, 5, 13, 1.2, '#717a8f', INK, 1.1);
+      ctx.save();
+      ctx.translate(10, -14 + bob);
+      ctx.rotate(swing * 1.1);
+      ctx.fillStyle = '#4f3524';
+      ctx.fillRect(-1, -10, 2, 12);
+      ctx.fillStyle = '#b4bfd6';
+      ctx.beginPath();
+      ctx.arc(0, -11, 3.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+      break;
+    }
+
+    case 'dread_arbalester': {
+      shadow(ctx, 7.8, 3);
+      drawCapsule(ctx, -4.5 - stride * 0.4, -6, 3.5, 6, 1, '#262b38', INK);
+      drawCapsule(ctx, 1 + stride * 0.4, -6, 3.5, 6, 1, '#1d212b', INK);
+      drawPoly(ctx, [[-6.5, -5], [-7, -18 + bob], [7, -18 + bob], [6.5, -5]], '#3e475e', INK);
+      drawPoly(ctx, [[-5, -17 + bob], [5, -17 + bob], [3, -6], [-3, -6]], '#7a2c3b', '');
+      // Hooded visor helmet
+      drawCapsule(ctx, -4.5, -26 + bob, 9, 8.5, 2.5, '#596480', INK);
+      ctx.fillStyle = '#ffcf6e';
+      ctx.fillRect(0.5, -22.5 + bob, 3, 1.6);
+      // Crossbow held horizontally
+      ctx.save();
+      ctx.translate(6, -13 + bob);
+      drawCapsule(ctx, -2, -1.2, 11, 2.4, 0.8, '#6e4226', INK);
+      ctx.strokeStyle = '#c4cde0';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(6.5, -5.5);
+      ctx.quadraticCurveTo(9, 0, 6.5, 5.5);
+      ctx.stroke();
+      ctx.fillStyle = '#ffe596';
+      ctx.fillRect(2, -0.6, 7, 1.2);
+      ctx.restore();
+      break;
+    }
+
+    case 'abyssal_reaper': {
+      shadow(ctx, 8.5, 2.8, 0.5);
+      const floatY = Math.sin(t * 4.5) * 2.2 - 3;
+      // Shredded floating void shroud
+      drawPoly(ctx, [[-8, 0 + floatY], [-6, -19 + floatY], [6, -19 + floatY], [8, 0 + floatY], [4, 2 + floatY], [0, -1 + floatY], [-4, 2 + floatY]], '#231636', INK, 1.2);
+      drawPoly(ctx, [[-4, -18 + floatY], [4, -18 + floatY], [5, -4 + floatY], [-5, -4 + floatY]], '#482673', '');
+      // Grim horned hood
+      drawPoly(ctx, [[-5.5, -18 + floatY], [-4, -27 + floatY], [4, -27 + floatY], [5.5, -18 + floatY]], '#311a4f', INK);
+      ctx.fillStyle = '#e069ff';
+      ctx.fillRect(-2.5, -22 + floatY, 2, 1.8);
+      ctx.fillRect(1, -22 + floatY, 2, 1.8);
+      // Giant crescent void scythe
+      ctx.save();
+      ctx.translate(8, -12 + floatY);
+      ctx.rotate(swing * 1.15 - 0.25);
+      ctx.fillStyle = '#402759';
+      ctx.fillRect(-1, -16, 2, 26);
+      drawPoly(ctx, [[0, -16], [10, -14], [12, -8], [4, -12]], '#c978ff', INK, 1.0);
+      ctx.restore();
+      break;
+    }
+
     default: {
       shadow(ctx, 7, 2.8);
       drawCapsule(ctx, -6, -18 + bob, 12, 16, 3, '#574f69', INK);
@@ -1216,3 +1388,226 @@ export function drawCompanion16Bit(
 
   ctx.restore();
 }
+
+export function drawCampfire16Bit(
+  ctx: CanvasRenderingContext2D,
+  cf: Campfire,
+  worldTime: number,
+  isFrozenMemory = false
+): void {
+  ctx.save();
+  ctx.translate(cf.x, cf.y);
+  if (isFrozenMemory) ctx.globalAlpha = 0.6;
+
+  // Warm hearth ambient glow
+  if (cf.lit && !isFrozenMemory) {
+    const pulse = 36 + Math.sin(worldTime * 7.5 + cf.x) * 4;
+    const rg = ctx.createRadialGradient(0, -4, 3, 0, -4, pulse);
+    rg.addColorStop(0, cf.isCheckpoint ? 'rgba(255,212,96,0.48)' : 'rgba(255,155,60,0.42)');
+    rg.addColorStop(0.5, cf.isCheckpoint ? 'rgba(255,140,42,0.22)' : 'rgba(255,95,28,0.16)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(0, -4, pulse, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Active checkpoint ground sigil ring
+  if (cf.isCheckpoint) {
+    const ringAlpha = isFrozenMemory ? 0.35 : 0.6 + Math.sin(worldTime * 3.8) * 0.2;
+    ctx.strokeStyle = `rgba(255,218,108,${ringAlpha.toFixed(2)})`;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 14.5, 9.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(255,174,66,${(ringAlpha * 0.55).toFixed(2)})`;
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.ellipse(0, 1, 18.5, 12.2, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Bedroll & traveler pack nearby
+  drawCapsule(ctx, -16, -2, 8, 5, 1.4, '#344c6e', INK, 0.9);
+  ctx.fillStyle = '#c9a66b';
+  ctx.fillRect(-15, -1, 3, 3);
+
+  // Stone fire-ring
+  const stones: [number, number][] = [
+    [-7, 1], [-4, 4], [1, 4.5], [6, 3], [7.5, -1], [5, -4.5], [-1, -5], [-6, -3],
+  ];
+  for (const [sx, sy] of stones) {
+    drawCapsule(ctx, sx - 2.2, sy - 1.5, 4.4, 3.0, 1.0, '#626878', INK, 0.85);
+  }
+  // Ash pit
+  ctx.fillStyle = '#1c1614';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 5.5, 3.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crossed oak logs
+  drawPoly(ctx, [[-5.5, 1.5], [4.5, -3.0], [5.5, -1.5], [-4.5, 3.0]], '#633c1e', INK, 0.85);
+  drawPoly(ctx, [[-4.5, -2.8], [5.5, 1.6], [4.5, 3.0], [-5.5, -1.4]], '#7d4d27', INK, 0.85);
+
+  // Crackling animated flames + floating embers
+  const flick = Math.sin(worldTime * 13 + cf.x) * 1.4;
+  drawPoly(ctx, [[-4.2, 0], [-2.5, -7.5 + flick * 0.4], [0, -11.5 - flick], [2.6, -7 + flick * 0.5], [4.2, 0]], '#ff6c1f', INK, 0.8);
+  drawPoly(ctx, [[-2.4, 0], [-1.2, -5.5], [0, -8.5 - flick * 0.6], [1.4, -5], [2.4, 0]], '#ffbe3b', '');
+  ctx.fillStyle = '#fff9c7';
+  ctx.fillRect(-1, -4.5, 2, 3.2);
+
+  if (!isFrozenMemory) {
+    for (let i = 0; i < 3; i++) {
+      const p = (worldTime * 0.85 + i * 0.33) % 1;
+      ctx.globalAlpha = (1 - p) * 0.9;
+      ctx.fillStyle = i % 2 === 0 ? '#ffbb47' : '#fff5ad';
+      ctx.fillRect(Math.sin(worldTime * 5 + i * 2.1) * 4 - 0.8, -8 - p * 16, 1.6, 1.6);
+    }
+  }
+  ctx.restore();
+}
+
+export function drawTrap16Bit(
+  ctx: CanvasRenderingContext2D,
+  trap: FloorTrap,
+  worldTime: number
+): void {
+  // Hidden floor traps look completely like normal stone tiles until triggered!
+  if (trap.hidden && trap.state === 'idle' && (trap.revealedTimer ?? 0) <= 0) {
+    return;
+  }
+
+  ctx.save();
+  ctx.translate(trap.x, trap.y);
+
+  if (trap.hidden) {
+    // Recently sprung hidden trap erupting through stone cracks
+    if (trap.kind === 'spike') {
+      ctx.strokeStyle = '#15121d';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-6, -1);
+      ctx.lineTo(0, 2);
+      ctx.lineTo(6, -2);
+      ctx.stroke();
+      for (const gx of [-4, 0, 4]) {
+        drawPoly(ctx, [[gx - 1.6, 1], [gx, -8.5], [gx + 1.6, 1]], '#d6dfed', INK, 0.85);
+      }
+    } else if (trap.kind === 'flame') {
+      const flick = Math.sin(worldTime * 30) * 1.4;
+      drawPoly(ctx, [[-4.8, 2], [-2, -9 + flick], [0, -13 - flick], [2, -9], [4.8, 2]], '#ff6a1f', '', 0);
+      drawPoly(ctx, [[-2.2, 2], [0, -8 - flick * 0.4], [2.2, 2]], '#fff3a6', '', 0);
+    } else {
+      ctx.strokeStyle = '#ff4fd8';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeRect(-3.8, -3.8, 7.6, 7.6);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (trap.kind === 'spike') {
+    // Full-tile heavy iron floor grate plate
+    drawCapsule(ctx, -7.2, -7.2, 14.4, 14.4, 1.0, '#272936', INK, 1.0);
+    ctx.fillStyle = '#15161d';
+    for (let gx = -4; gx <= 4; gx += 4) {
+      for (let gy = -4; gy <= 4; gy += 4) {
+        ctx.fillRect(gx - 1, gy - 1, 2, 2);
+      }
+    }
+    if (trap.state === 'telegraph') {
+      ctx.strokeStyle = `rgba(255,95,70,${0.7 + Math.sin(worldTime * 22) * 0.3})`;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-7.5, -7.5, 15, 15);
+      ctx.fillStyle = '#ff9c7a';
+      for (let gx = -4; gx <= 4; gx += 4) {
+        for (let gy = -4; gy <= 4; gy += 4) {
+          ctx.fillRect(gx - 0.8, gy - 2, 1.6, 2.2);
+        }
+      }
+    } else if (trap.state === 'active') {
+      for (let gx = -4; gx <= 4; gx += 4) {
+        for (let gy = -4; gy <= 4; gy += 4) {
+          drawPoly(ctx, [[gx - 1.5, gy], [gx, gy - 7.8], [gx + 1.5, gy]], '#d6dfed', INK, 0.8);
+        }
+      }
+    }
+  } else if (trap.kind === 'flame') {
+    drawCapsule(ctx, -7.2, -7.2, 14.4, 14.4, 1.5, '#332320', INK, 1.0);
+    ctx.fillStyle = trap.state === 'telegraph' ? '#ff8b38' : trap.state === 'active' ? '#fff0a8' : '#57362b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    if (trap.state === 'telegraph') {
+      ctx.strokeStyle = `rgba(255,140,48,${0.7 + Math.sin(worldTime * 20) * 0.3})`;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, 7.6, 0, Math.PI * 2);
+      ctx.stroke();
+    } else if (trap.state === 'active') {
+      const flick = Math.sin(worldTime * 28) * 1.5;
+      drawPoly(ctx, [[-4.8, 1], [-2, -9 + flick], [0, -13 - flick], [2, -9], [4.8, 1]], '#ff6a1f', '', 0);
+      drawPoly(ctx, [[-2.4, 1], [0, -8 - flick * 0.5], [2.4, 1]], '#fff3a6', '', 0);
+    }
+  } else {
+    // Visible Void Snare rune gate tile
+    drawCapsule(ctx, -7.2, -7.2, 14.4, 14.4, 1.2, '#1f192e', INK, 0.9);
+    const pulse = 0.55 + Math.sin(worldTime * 4 + trap.phaseOffset) * 0.25;
+    ctx.strokeStyle = trap.state === 'active' ? '#ff4fd8' : trap.state === 'telegraph' ? '#ffb8f4' : `rgba(176,105,255,${pulse})`;
+    ctx.lineWidth = trap.state === 'active' ? 1.8 : 1.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeRect(-3.6, -3.6, 7.2, 7.2);
+  }
+
+  ctx.restore();
+}
+
+export function drawPuzzlePlate16Bit(
+  ctx: CanvasRenderingContext2D,
+  plate: PuzzlePlate,
+  puzzle: FloorPuzzle,
+  worldTime: number
+): void {
+  ctx.save();
+  ctx.translate(plate.x, plate.y);
+  const lit = plate.activated || puzzle.solved;
+  const reset = puzzle.resetFlash > 0;
+  const col = reset ? '#ff5964' : lit ? '#6bf29c' : puzzle.step === plate.index ? '#f2c86b' : '#736c8a';
+
+  if (lit) {
+    const g = ctx.createRadialGradient(0, 0, 1, 0, 0, 15);
+    g.addColorStop(0, 'rgba(107,242,156,0.36)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  drawCapsule(ctx, -6.5, -6.5, 13, 13, 1.5, lit ? '#1c3b2c' : '#231f2e', INK, 1.1);
+  ctx.strokeStyle = col;
+  ctx.lineWidth = lit || puzzle.step === plate.index ? 1.4 : 0.9;
+  ctx.strokeRect(-5, -5, 10, 10);
+
+  // Roman numeral pips (I, II, III)
+  ctx.fillStyle = col;
+  const pips = plate.index;
+  const startX = -((pips - 1) * 2.5) / 2;
+  for (let i = 0; i < pips; i++) {
+    ctx.fillRect(startX + i * 2.5 - 0.6, -2.5, 1.2, 5);
+  }
+  if (!lit && puzzle.step === plate.index) {
+    ctx.globalAlpha = 0.45 + Math.sin(worldTime * 6) * 0.25;
+    ctx.strokeStyle = '#ffe588';
+    ctx.beginPath();
+    ctx.arc(0, 0, 8.2, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+

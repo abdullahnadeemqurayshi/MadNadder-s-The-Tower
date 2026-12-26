@@ -13,17 +13,28 @@ import type {
   Settings,
 } from './types';
 export { POE_TREE_META, SKILL_TREES } from './poeTrees';
+export {
+  ALL_WEAPON_ABILITIES,
+  ALL_WEAPON_TREE_IDS,
+  DEFAULT_ALLOCATED_STATS,
+  STAT_ALLOC_KEYS,
+  STAT_ALLOC_META,
+  WEAPON_TREES,
+  getAbilityDef,
+  getWeaponTreeId,
+  weaponMasteryXpToNext,
+} from './weaponTrees';
 
-// Med Patch 0.03c: Full 16-bit overhaul & ungodly huge labyrinthine floors (7680x5120, 480x320 tiles!)
-export const WORLD_W = 7680;
-export const WORLD_H = 5120;
+// Patch 0.06a: Tighter, action-packed labyrinthine floors (3520x2240, 220x140 tiles)
+export const WORLD_W = 3520;
+export const WORLD_H = 2240;
 export const VIEW_W = 480;
 export const VIEW_H = 300;
 export const RENDER_SCALE = 2; // 960x600 crisp 16-bit backing buffer
 export const SPRITE_HD_SCALE = 2; // 2x Scale2x/EPX 16-bit sprites
 export const TILE = 16;
-export const GRID_W = Math.floor(WORLD_W / TILE); // 480
-export const GRID_H = Math.floor(WORLD_H / TILE); // 320
+export const GRID_W = Math.floor(WORLD_W / TILE); // 220
+export const GRID_H = Math.floor(WORLD_H / TILE); // 140
 export const MAX_FLOORS = 10;
 export const SHOP_FLOORS = [3, 6, 9];
 export const MINIBOSS_FLOOR = 5;
@@ -76,8 +87,8 @@ export function parseResolution(res: string | undefined): { width: number; heigh
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  masterVol: 0.78,
-  musicVol: 0.48,
+  masterVol: 0.8,
+  musicVol: 0.6,
   sfxVol: 0.85,
   spatialAudio: true,
   muted: false,
@@ -219,14 +230,14 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     description: 'Armored frontliner who cleaves through packs with heavy steel and unyielding stamina.',
     playstyle: 'Melee cleave · High armor · Crowd control',
     accent: '#e07a52',
-    baseHp: 145,
-    baseMana: 75,
-    baseDamage: 16,
-    baseSpellPower: 8,
-    baseArmor: 10,
-    baseCrit: 0.1,
-    baseMoveSpeed: 100,
-    baseAttackSpeed: 1.05,
+    baseHp: 68,
+    baseMana: 45,
+    baseDamage: 7,
+    baseSpellPower: 3,
+    baseArmor: 2,
+    baseCrit: 0.04,
+    baseMoveSpeed: 94,
+    baseAttackSpeed: 0.9,
     attackRange: 34,
     isRanged: false,
     projectileColor: '#f5a542',
@@ -246,14 +257,14 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     description: 'Master of ruin and frost who controls corridors from afar with volatile spells.',
     playstyle: 'Ranged bolts · Area bursts · Blink mobility',
     accent: '#63a4f5',
-    baseHp: 96,
-    baseMana: 140,
-    baseDamage: 10,
-    baseSpellPower: 19,
-    baseArmor: 3,
-    baseCrit: 0.14,
-    baseMoveSpeed: 98,
-    baseAttackSpeed: 1.15,
+    baseHp: 48,
+    baseMana: 68,
+    baseDamage: 4,
+    baseSpellPower: 8,
+    baseArmor: 0,
+    baseCrit: 0.06,
+    baseMoveSpeed: 92,
+    baseAttackSpeed: 0.92,
     attackRange: 168,
     isRanged: true,
     projectileColor: '#7dc0ff',
@@ -273,14 +284,14 @@ export const CLASSES: Record<ClassId, ClassDef> = {
     description: 'Swift shadowblade built for lethal critical strikes, venom fans, and sudden dashes.',
     playstyle: 'Fast strikes · High crit · Poison & stealth',
     accent: '#5ec97e',
-    baseHp: 116,
-    baseMana: 95,
-    baseDamage: 15,
-    baseSpellPower: 11,
-    baseArmor: 6,
-    baseCrit: 0.24,
-    baseMoveSpeed: 118,
-    baseAttackSpeed: 1.5,
+    baseHp: 56,
+    baseMana: 50,
+    baseDamage: 6,
+    baseSpellPower: 4,
+    baseArmor: 1,
+    baseCrit: 0.1,
+    baseMoveSpeed: 110,
+    baseAttackSpeed: 1.12,
     attackRange: 30,
     isRanged: false,
     projectileColor: '#5ec97e',
@@ -410,6 +421,7 @@ export const ENEMY_TEMPLATES: EnemyTemplate[] = [
     wornLoot: [
       { slot: 'weapon', spriteKeys: ['item_sword'], names: ['Bone-Chipped Blade', 'Crypt Longsword', 'Rusted Saber'] },
       { slot: 'offhand', spriteKeys: ['item_shield'], names: ['Grave Buckler', 'Cracked Iron Shield'] },
+      { slot: 'boots', spriteKeys: ['item_boots', 'item_greaves'], names: ['Gravewalker Boots', 'Cracked Crypt Greaves'] },
     ],
   },
   {
@@ -450,6 +462,7 @@ export const ENEMY_TEMPLATES: EnemyTemplate[] = [
       { slot: 'weapon', spriteKeys: ['item_sword'], names: ['Oathbreaker Greatsword', 'Dreadsteel Edge'] },
       { slot: 'armor', spriteKeys: ['item_armor'], names: ['Blackened Plate', 'Broken Vow Mail'] },
       { slot: 'helmet', spriteKeys: ['item_helmet'], names: ['Gilded Visor Helm'] },
+      { slot: 'boots', spriteKeys: ['item_greaves'], names: ['Oathbreaker Sabatons', 'Dreadsteel Greaves'] },
       { slot: 'offhand', spriteKeys: ['item_shield'], names: ['Vanguard Tower Shield'] },
     ],
   },
@@ -473,6 +486,7 @@ export const ENEMY_TEMPLATES: EnemyTemplate[] = [
     wornLoot: [
       { slot: 'weapon', spriteKeys: ['item_dagger'], names: ['Ashfang Stiletto', 'Nightshade Fang'] },
       { slot: 'armor', spriteKeys: ['item_armor'], names: ['Cinderstalker Leathers'] },
+      { slot: 'boots', spriteKeys: ['item_boots'], names: ['Ashwalker Striders', 'Quietstep Boots'] },
     ],
   },
   { id: 'bat_swarm', name: 'Cave Shrieker', spriteKey: 'enemy_bat', hp: 28, damage: 6, armor: 0, speed: 82, range: 20, attackCd: 0.92, xp: 16, gold: 0, size: 11, minFloor: 1, maxFloor: 5, dropChance: 0, wornLoot: [] },
@@ -506,7 +520,52 @@ export const ENEMY_TEMPLATES: EnemyTemplate[] = [
       { slot: 'amulet', spriteKeys: ['item_amulet'], names: ['Frozen Phylactery'] },
     ],
   },
+  // Patch 0.05: New Enemy Roster
+  {
+    id: 'carrion_rat', name: 'Plague Rat', spriteKey: 'enemy_rat', hp: 24, damage: 6, armor: 0, speed: 86, range: 18, attackCd: 0.85, xp: 14, gold: 4, size: 11, minFloor: 1, maxFloor: 5, dropChance: 0.03,
+    wornLoot: [
+      { slot: 'ring', spriteKeys: ['item_ring'], names: ['Gnawed Copper Ring', 'Sewer Band'] },
+    ],
+  },
+  {
+    id: 'bone_hound', name: 'Skullhound', spriteKey: 'enemy_bonehound', hp: 54, damage: 13, armor: 2, speed: 78, range: 23, attackCd: 0.96, xp: 34, gold: 10, size: 13, minFloor: 2, maxFloor: 7, dropChance: 0.06,
+    wornLoot: [
+      { slot: 'amulet', spriteKeys: ['item_amulet'], names: ['Spiked Collar Charm', 'Bone Talisman'] },
+    ],
+  },
+  {
+    id: 'cinder_imp', name: 'Cinder Imp', spriteKey: 'enemy_imp', hp: 46, damage: 12, armor: 1, speed: 62, range: 148, attackCd: 1.55, xp: 36, gold: 16, isRanged: true, projColor: '#ff7b29', size: 12, minFloor: 3, maxFloor: 8, dropChance: 0.08,
+    wornLoot: [
+      { slot: 'weapon', spriteKeys: ['item_wand'], names: ['Ember Wand', 'Soot-Charred Rod'] },
+      { slot: 'ring', spriteKeys: ['item_ring'], names: ['Brimstone Loop'] },
+    ],
+  },
+  {
+    id: 'chain_gaoler', name: 'Iron Gaoler', spriteKey: 'enemy_gaoler', hp: 134, damage: 22, armor: 9, speed: 40, range: 32, attackCd: 1.44, xp: 72, gold: 34, size: 15, minFloor: 4, maxFloor: 9, dropChance: 0.11,
+    wornLoot: [
+      { slot: 'offhand', spriteKeys: ['item_shield'], names: ['Bastion Greatshield', 'Dungeon Tower Shield'] },
+      { slot: 'weapon', spriteKeys: ['item_mace'], names: ['Spiked Gaoler Flail', 'Cellblock Mace'] },
+      { slot: 'armor', spriteKeys: ['item_plate'], names: ['Rivet-Bound Iron Plate'] },
+    ],
+  },
+  {
+    id: 'dread_arbalester', name: 'Dread Arbalester', spriteKey: 'enemy_arbalester', hp: 82, damage: 21, armor: 5, speed: 50, range: 198, attackCd: 1.42, xp: 64, gold: 32, isRanged: true, projColor: '#ffcf6e', size: 14, minFloor: 5, maxFloor: 10, dropChance: 0.11,
+    wornLoot: [
+      { slot: 'weapon', spriteKeys: ['item_crossbow'], names: ['Siege Arbalest', 'Dreadsteel Crossbow'] },
+      { slot: 'armor', spriteKeys: ['item_lamellar'], names: ['Arbalester Brigandine'] },
+      { slot: 'boots', spriteKeys: ['item_boots', 'item_greaves'], names: ['Marching Brigandine Boots'] },
+    ],
+  },
+  {
+    id: 'abyssal_reaper', name: 'Abyssal Reaper', spriteKey: 'enemy_reaper', hp: 142, damage: 29, armor: 7, speed: 74, range: 30, attackCd: 1.02, xp: 98, gold: 48, size: 15, minFloor: 7, maxFloor: 10, dropChance: 0.13,
+    wornLoot: [
+      { slot: 'weapon', spriteKeys: ['item_halberd', 'item_zweihander'], names: ['Reaper’s Crescent Scythe', 'Voidcarver Edge'] },
+      { slot: 'amulet', spriteKeys: ['item_amulet'], names: ['Soulharvest Locket'] },
+    ],
+  },
 ];
+
+export const RANGED_WEAPON_TYPES = ['staff', 'wand', 'bow', 'crossbow'] as const;
 
 export const MIMIC_TEMPLATE: EnemyTemplate = {
   id: 'mimic', name: 'Ravenous Mimic', spriteKey: 'enemy_mimic', hp: 96, damage: 19, armor: 4, speed: 64, range: 24, attackCd: 1.05, xp: 0, gold: 0, size: 14, isMimic: true, minFloor: 1, maxFloor: 10, dropChance: 1.0,

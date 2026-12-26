@@ -151,7 +151,7 @@ export function SettingsModal({
                     type="range"
                     min={0}
                     max={1}
-                    step={0.05}
+                    step={0.01}
                     value={s.val}
                     onChange={(e) => patch({ [s.key]: Number(e.target.value) })}
                     className="tower-range w-full"

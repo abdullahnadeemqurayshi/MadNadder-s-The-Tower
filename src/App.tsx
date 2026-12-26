@@ -5,18 +5,20 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { CampfireModal } from './components/CampfireModal';
 import { CommandMenu } from './components/CommandMenu';
 import { DialogueBox } from './components/DialogueBox';
 import { FloorClearModal } from './components/FloorClearModal';
 import { FullMapModal } from './components/FullMapModal';
 import { HUD } from './components/HUD';
 import { InventoryModal } from './components/InventoryModal';
+import { LoadingScreen } from './components/LoadingScreen';
 import { MainMenu } from './components/MainMenu';
 import { QuestModal } from './components/QuestModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ShopModal } from './components/ShopModal';
 import { SkillTreeModal } from './components/SkillTreeModal';
-import { ItemTooltipContent, TooltipShell } from './components/Tooltip';
+import { clearAllTooltips, ItemTooltipContent, TooltipShell } from './components/Tooltip';
 import { parseResolution } from './game/constants';
 import { TowerEngine } from './game/engine';
 import { subscribeGamepad } from './game/gamepad';
@@ -45,6 +47,7 @@ export default function App() {
   const engineRef = useRef<TowerEngine | null>(null);
   const [snap, setSnap] = useState<HudSnapshot | null>(null);
   const [modal, setModal] = useState<ActiveModal>('none');
+  const [skillsTab, setSkillsTab] = useState<'web' | 'stats'>('web');
   const [hasSave, setHasSave] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
     typeof document !== 'undefined'
@@ -210,6 +213,9 @@ export default function App() {
       if (md === 'menu') {
         return document.querySelector<HTMLElement>('.fixed.inset-0.z-20');
       }
+      if (document.querySelector('[data-campfire-modal="1"]')) {
+        return document.querySelector<HTMLElement>('[data-campfire-modal="1"]');
+      }
       if (md === 'floorClear' || md === 'gameOver' || md === 'victory') {
         const overlays = Array.from(
           document.querySelectorAll<HTMLElement>('.fixed.inset-0.z-30, .fixed.inset-0.z-40, .fixed.inset-0.z-50')
@@ -254,6 +260,12 @@ export default function App() {
           eng.playMenuClick();
           setModal('none');
           if (md === 'paused') eng.setMode('play');
+          clearGamepadFocus();
+          return;
+        }
+        if (document.querySelector('[data-campfire-modal="1"]')) {
+          eng.rumbleUi('interact');
+          eng.cancelCampfireSave();
           clearGamepadFocus();
           return;
         }
@@ -379,6 +391,19 @@ export default function App() {
         e.preventDefault();
       }
 
+      // Campfire save confirmation keyboard controls
+      if (snap.campfirePrompt) {
+        if (k === 'escape') {
+          e.preventDefault();
+          eng.cancelCampfireSave();
+        } else if (k === 'enter') {
+          e.preventDefault();
+          eng.confirmCampfireSave();
+          setHasSave(eng.hasSavedRun());
+        }
+        return;
+      }
+
       // Close modal or toggle pause on Escape
       if (k === 'escape') {
         if (modal !== 'none') {
@@ -452,13 +477,25 @@ export default function App() {
   }, [snap, modal]);
 
   const openModal = (target: ActiveModal) => {
+    clearAllTooltips();
+    if (target === 'skills') setSkillsTab('web');
     setModal(target);
     if (engineRef.current && snap?.mode === 'play') {
       engineRef.current.setMode('paused');
     }
   };
 
+  const openStatsModal = () => {
+    clearAllTooltips();
+    setSkillsTab('stats');
+    setModal('skills');
+    if (engineRef.current && snap?.mode === 'play') {
+      engineRef.current.setMode('paused');
+    }
+  };
+
   const closeModal = () => {
+    clearAllTooltips();
     setModal('none');
     if (engineRef.current && snap?.mode === 'paused') {
       engineRef.current.setMode('play');
@@ -558,14 +595,17 @@ export default function App() {
             engineRef.current?.continueRun();
           }}
           onOpenSettings={() => setModal('settings')}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={toggleFullscreen}
           onHoverSfx={() => engineRef.current?.playMenuMove()}
           onClickSfx={() => engineRef.current?.playMenuClick()}
           inputDisabled={modal !== 'none'}
           activeInputDevice={snap.activeInputDevice}
           gamepadKind={snap.gamepadKind}
         />
+      )}
+
+      {/* Loading Screen (Preloads sprites, map tiles, terrain canvas & enemies for high FPS) */}
+      {snap?.mode === 'loading' && snap.loadingState && (
+        <LoadingScreen loading={snap.loadingState} />
       )}
 
       {/* Active Play / Paused HUD */}
@@ -575,6 +615,7 @@ export default function App() {
           miniMapRef={miniMapRef}
           onOpenInventory={() => openModal('inventory')}
           onOpenSkills={() => openModal('skills')}
+          onOpenStats={openStatsModal}
           onOpenQuests={() => openModal('quests')}
           onOpenShop={() => openModal('shop')}
           onPause={() => openModal('settings')}
@@ -588,8 +629,7 @@ export default function App() {
           onAscend={() => engineRef.current?.openFloorClearSummary()}
           onCycleCompanionMode={() => engineRef.current?.cycleCompanionMode()}
           onOpenMap={() => openModal('map')}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={toggleFullscreen}
+          onInteractCampfire={() => engineRef.current?.interactCampfireNearby()}
           hideToast={modal !== 'none'}
         />
       )}
@@ -602,6 +642,20 @@ export default function App() {
           onSpeakTick={(voice) => engineRef.current?.playNpcSpeak(voice)}
           onClose={() => engineRef.current?.closeDialogue()}
         />
+      )}
+
+      {/* Campfire Checkpoint & Save Confirmation Modal */}
+      {snap?.campfirePrompt && modal === 'none' && (
+        <div data-campfire-modal="1">
+          <CampfireModal
+            prompt={snap.campfirePrompt}
+            onConfirm={() => {
+              engineRef.current?.confirmCampfireSave();
+              setHasSave(engineRef.current?.hasSavedRun() ?? false);
+            }}
+            onCancel={() => engineRef.current?.cancelCampfireSave()}
+          />
+        </div>
       )}
 
       {/* Ground Loot Hover Tooltip */}
@@ -642,19 +696,23 @@ export default function App() {
           onImbueSocket={(itemId, eq, slotIdx, el) =>
             engineRef.current?.imbueWeaponSocket(itemId, eq, slotIdx, el)
           }
+          onAllocateStat={(key) => engineRef.current?.allocateStat(key)}
         />
       )}
 
       {snap && modal === 'skills' && (
         <SkillTreeModal
           snap={snap}
+          initialTab={skillsTab}
           onClose={closeModal}
-          onAllocate={(id) => engineRef.current?.allocateSkill(id)}
-          onAllocatePath={(ids) => engineRef.current?.allocateSkillPath(ids)}
-          onRefund={(id) => engineRef.current?.refundSkill(id)}
-          onRespec={() => engineRef.current?.respecSkills()}
-          onEquipAbility={(abId, slotIdx) => engineRef.current?.equipAbilityToSlot(abId, slotIdx)}
-          onSwapSlots={(from, to) => engineRef.current?.swapAbilitySlots(from, to)}
+          onAllocate={(id, treeId) => engineRef.current?.allocateSkill(id, treeId)}
+          onAllocatePath={(ids, treeId) => engineRef.current?.allocateSkillPath(ids, treeId)}
+          onRefund={(id, treeId) => engineRef.current?.refundSkill(id, treeId)}
+          onRespec={(treeId) => engineRef.current?.respecSkills(treeId)}
+          onEquipAbility={(abId, slotIdx, treeId) => engineRef.current?.equipAbilityToSlot(abId, slotIdx, treeId)}
+          onSwapSlots={(from, to, treeId) => engineRef.current?.swapAbilitySlots(from, to, treeId)}
+          onAllocateStat={(key) => engineRef.current?.allocateStat(key)}
+          onRespecStats={() => engineRef.current?.respecStats()}
         />
       )}
 
@@ -740,29 +798,35 @@ export default function App() {
         </div>
       )}
 
-      {/* Victory Screen */}
+      {/* Demo Completed / Victory Screen (Heilbrynn the Damned Defeated) */}
       {snap?.mode === 'victory' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/82 p-4">
-          <div className="w-full max-w-md bg-[#13111a] border border-[#d99a3e] p-7 text-center space-y-6">
-            <div className="space-y-1.5">
-              <div className="text-[11px] uppercase tracking-[0.25em] text-[#d99a3e]">
-                Tutorial Spire Conquered
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/86 p-4">
+          <div className="relative w-full max-w-lg bg-[#13101b] border-2 border-[#d99a3e] p-7 text-center space-y-6 shadow-2xl">
+            <div className="space-y-2">
+              <div className="text-[11px] font-mono-tab uppercase tracking-[0.28em] text-[#ffd262]">
+                Heilbrynn the Damned Defeated
               </div>
-              <h2 className="font-display text-3xl font-bold text-[#f6f1e6]">Victory</h2>
-              <p className="text-xs text-[#a59eb5] leading-relaxed">
-                Heilbrynn the Damned has fallen. You conquered all ten floors of The Tower demo.
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#fff0c4] leading-tight">
+                You Completed &ldquo;The Tower demo&rdquo;
+              </h2>
+              <p className="text-xs text-[#b7afc7] leading-relaxed">
+                You conquered all ten floors and felled Heilbrynn the Damned. Starting a new run will regenerate every floor with a brand-new layout.
               </p>
             </div>
-            <div className="grid grid-cols-3 gap-2.5 text-center">
-              <div className="bg-[#0e0c14] border border-[#252130] p-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
+              <div className="bg-[#0d0b14] border border-[#2d273c] p-3">
+                <div className="font-mono-tab text-base font-bold text-[#ffe29e]">{snap.floor}/{snap.maxFloors}</div>
+                <div className="text-[10px] text-[#8e889e]">Floors</div>
+              </div>
+              <div className="bg-[#0d0b14] border border-[#2d273c] p-3">
                 <div className="font-mono-tab text-base font-bold text-[#f2eff7]">{snap.totalKills}</div>
                 <div className="text-[10px] text-[#8e889e]">Slain</div>
               </div>
-              <div className="bg-[#0e0c14] border border-[#252130] p-3">
+              <div className="bg-[#0d0b14] border border-[#2d273c] p-3">
                 <div className="font-mono-tab text-base font-bold text-[#f2b84b]">{snap.gold}g</div>
                 <div className="text-[10px] text-[#8e889e]">Gold</div>
               </div>
-              <div className="bg-[#0e0c14] border border-[#252130] p-3">
+              <div className="bg-[#0d0b14] border border-[#2d273c] p-3">
                 <div className="font-mono-tab text-base font-bold text-[#72d4ff]">{formatTime(snap.runTimeSec)}</div>
                 <div className="text-[10px] text-[#8e889e]">Time</div>
               </div>
@@ -774,15 +838,15 @@ export default function App() {
                   setHasSave(false);
                   engineRef.current?.setMode('menu');
                 }}
-                className="flex-1 py-3 bg-[#1c1826] border border-[#342e45] text-xs font-medium text-[#e7e4ec] cursor-pointer"
+                className="flex-1 py-3 bg-[#1c1826] hover:bg-[#272136] border border-[#3c3452] text-xs font-medium text-[#e7e4ec] cursor-pointer"
               >
                 Main Menu
               </button>
               <button
                 onClick={() => engineRef.current?.startNewRun(snap.classId, snap.settings.difficulty)}
-                className="flex-1 py-3 bg-[#d99a3e] hover:bg-[#e5aa4e] text-[#110d08] font-display font-bold uppercase tracking-wider text-xs cursor-pointer"
+                className="flex-1 py-3 bg-[#d99a3e] hover:bg-[#ebb052] text-[#110d08] font-display font-bold uppercase tracking-wider text-xs cursor-pointer"
               >
-                Play Again
+                New Run
               </button>
             </div>
           </div>
@@ -816,23 +880,37 @@ export default function App() {
                 <div className="text-[10px] text-[#8e889e]">Relics</div>
               </div>
             </div>
-            <div className="flex gap-2.5">
-              <button
-                data-gp-back="1"
-                onClick={() => {
-                  setHasSave(false);
-                  engineRef.current?.setMode('menu');
-                }}
-                className="flex-1 py-3 bg-[#1c161c] border border-[#3a2a33] text-xs font-medium text-[#e7e4ec] cursor-pointer"
-              >
-                Main Menu
-              </button>
-              <button
-                onClick={() => engineRef.current?.startNewRun(snap.classId, snap.settings.difficulty)}
-                className="flex-1 py-3 bg-[#d99a3e] hover:bg-[#e5aa4e] text-[#110d08] font-display font-bold uppercase tracking-wider text-xs cursor-pointer"
-              >
-                Retry Run
-              </button>
+            <div className="space-y-2.5">
+              {snap.hasCheckpoint && (
+                <button
+                  onClick={() => engineRef.current?.respawnAtCheckpoint()}
+                  className="w-full py-3 bg-[#ff9b42] hover:bg-[#ffad5e] text-[#140d07] font-display font-bold uppercase tracking-wider text-xs cursor-pointer"
+                >
+                  Respawn at Campfire{snap.checkpointFloor ? ` (Floor ${snap.checkpointFloor})` : ''}
+                </button>
+              )}
+              <div className="flex gap-2.5">
+                <button
+                  data-gp-back="1"
+                  onClick={() => {
+                    setHasSave(engineRef.current?.hasSavedRun() ?? false);
+                    engineRef.current?.setMode('menu');
+                  }}
+                  className="flex-1 py-3 bg-[#1c161c] border border-[#3a2a33] text-xs font-medium text-[#e7e4ec] cursor-pointer"
+                >
+                  Main Menu
+                </button>
+                <button
+                  onClick={() => engineRef.current?.startNewRun(snap.classId, snap.settings.difficulty)}
+                  className={`flex-1 py-3 font-display font-bold uppercase tracking-wider text-xs cursor-pointer ${
+                    snap.hasCheckpoint
+                      ? 'bg-[#2a1f20] hover:bg-[#382829] border border-[#6b4630] text-[#f2d0a0]'
+                      : 'bg-[#d99a3e] hover:bg-[#e5aa4e] text-[#110d08]'
+                  }`}
+                >
+                  Retry Run
+                </button>
+              </div>
             </div>
           </div>
         </div>

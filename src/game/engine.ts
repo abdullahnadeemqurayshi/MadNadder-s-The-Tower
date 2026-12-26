@@ -1,15 +1,19 @@
 import { AudioEngine } from './audio';
 import { drawArticulatedHero } from './characterRenderer';
 import {
+  ALL_WEAPON_TREE_IDS,
   BOSS_FLOOR,
   BOSS_TEMPLATE,
   CLASSES,
   createInitialQuests,
+  DEFAULT_ALLOCATED_STATS,
   DEFAULT_SETTINGS,
   DIFFICULTY_MODS,
   ELEMENT_META,
   ENEMY_TEMPLATES,
   FLOOR_THEMES,
+  getAbilityDef,
+  getWeaponTreeId,
   GRID_H,
   GRID_W,
   INV_MAX,
@@ -20,14 +24,16 @@ import {
   parseResolution,
   RARITY_META,
   SHOP_FLOORS,
-  SKILL_TREES,
   SPRITE_HD_SCALE,
-  STARTER_ABILITY,
+  STAT_ALLOC_KEYS,
+  STAT_ALLOC_META,
   STORAGE_SAVE_KEY,
   STORAGE_SETTINGS_KEY,
   TILE,
   VIEW_H,
   VIEW_W,
+  WEAPON_TREES,
+  weaponMasteryXpToNext,
   WORLD_H,
   WORLD_W,
 } from './constants';
@@ -46,7 +52,14 @@ import {
   tileAt,
   updateActiveAndExplore,
 } from './dungeon';
-import { drawCompanion16Bit, drawEnemy16Bit, drawNpc16Bit } from './entityRenderer';
+import {
+  drawCampfire16Bit,
+  drawCompanion16Bit,
+  drawEnemy16Bit,
+  drawNpc16Bit,
+  drawPuzzlePlate16Bit,
+  drawTrap16Bit,
+} from './entityRenderer';
 import {
   applyItemUpgrade,
   COMPANION_META,
@@ -55,19 +68,24 @@ import {
   generateItem,
   generateShopStock,
   getCompanionKindForClass,
+  getEffectiveCombatMode,
   getSocketImbueCost,
   getUpgradeCost,
   getWeaponAffinity,
   getWeaponSocketModifiers,
   imbueWeaponSocket as applySocketImbue,
   isDualWielding,
+  isHeavyShield,
+  isRangedWeapon,
   isShieldBashActive,
   rollRarity,
 } from './loot';
-import { getSprite, initSprites } from './sprites';
+import { getAllSpriteKeys, getSprite, initSprites, warmSpriteDataUrlBatch } from './sprites';
 import type {
   ActiveDialogue,
   Brazier,
+  Campfire,
+  Chest,
   ClassId,
   CompanionMode,
   ComputedStats,
@@ -79,7 +97,10 @@ import type {
   FloatingText,
   FloorNpc,
   FloorObjective,
+  FloorPuzzle,
+  FloorTrap,
   GameMode,
+  GraphicsQuality,
   GroundRing,
   HudSnapshot,
   Item,
@@ -91,7 +112,11 @@ import type {
   SaveState,
   Settings,
   ShopItem,
+  SkillNode,
+  StatAllocKey,
   SubtitleCue,
+  WeaponMasteryState,
+  WeaponTreeId,
   WorldLoot,
 } from './types';
 import { AttackVfx, drawAttackVfx, drawDecal, drawProjectile, GroundDecal } from './vfx';
@@ -182,7 +207,9 @@ export class TowerEngine {
     targetLeverId: null as string | null,
     targetBrazierId: null as string | null,
     targetNpcId: null as string | null,
+    targetCampfireId: null as string | null,
     targetLootId: null as string | null,
+    trapHitCooldown: 0,
     moveMarker: null as { x: number; y: number; timer: number; color: string } | null,
     warCryTimer: 0,
     smokeVeilTimer: 0,
@@ -200,11 +227,67 @@ export class TowerEngine {
 
   private equipped: Partial<Record<EquipSlot, Item>> = {};
   private inventory: Item[] = [];
+  private statPoints = 0;
+  private allocatedStats: Record<StatAllocKey, number> = { ...DEFAULT_ALLOCATED_STATS };
+  private activeWeaponTreeId: WeaponTreeId = 'sword';
+  private weaponMastery: Record<WeaponTreeId, WeaponMasteryState> = this.createEmptyWeaponMastery();
   private skillRanks: Record<string, number> = {};
-  private unlockedAbilities: string[] = [STARTER_ABILITY.warrior];
-  private equippedAbilities: (string | null)[] = [STARTER_ABILITY.warrior, null, null, null];
+  private unlockedAbilities: string[] = [WEAPON_TREES.sword.starterAbilityId];
+  private equippedAbilities: (string | null)[] = [WEAPON_TREES.sword.starterAbilityId, null, null, null];
   private abilityCooldowns = [0, 0, 0, 0];
+
+  private createEmptyWeaponMastery(): Record<WeaponTreeId, WeaponMasteryState> {
+    const out = {} as Record<WeaponTreeId, WeaponMasteryState>;
+    for (const id of ALL_WEAPON_TREE_IDS) {
+      const starter = WEAPON_TREES[id].starterAbilityId;
+      out[id] = {
+        level: 1,
+        xp: 0,
+        points: 0,
+        ranks: {},
+        unlockedAbilities: [starter],
+        equippedAbilities: [starter, null, null, null],
+      };
+    }
+    return out;
+  }
+
+  private getWeaponMastery(treeId: WeaponTreeId): WeaponMasteryState {
+    if (!this.weaponMastery[treeId]) {
+      const starter = WEAPON_TREES[treeId].starterAbilityId;
+      this.weaponMastery[treeId] = {
+        level: 1,
+        xp: 0,
+        points: 0,
+        ranks: {},
+        unlockedAbilities: [starter],
+        equippedAbilities: [starter, null, null, null],
+      };
+    }
+    return this.weaponMastery[treeId];
+  }
+
+  private syncActiveWeaponTree(resetCooldowns = false): void {
+    const nextTree = getWeaponTreeId(this.equipped.weapon);
+    this.activeWeaponTreeId = nextTree;
+    const m = this.getWeaponMastery(nextTree);
+    const starter = WEAPON_TREES[nextTree].starterAbilityId;
+    if (!m.unlockedAbilities.includes(starter)) m.unlockedAbilities.unshift(starter);
+    if (!m.equippedAbilities.some((id) => id !== null)) m.equippedAbilities[0] = starter;
+    this.skillRanks = m.ranks;
+    this.unlockedAbilities = m.unlockedAbilities;
+    this.equippedAbilities = m.equippedAbilities;
+    this.pl.skillPoints = m.points;
+    if (resetCooldowns) {
+      this.abilityCooldowns = this.abilityCooldowns.map((cd) => Math.min(cd, 0.8));
+    }
+  }
   private activeDialogue: ActiveDialogue | null = null;
+  private runSeed = TowerEngine.loadOrCreateRunSeed();
+  private checkpoint: { floor: number; x: number; y: number; campfireId: string } | null = null;
+  private savedAtCampFloor: number | null = null;
+  private savedCheckpointCampfireId: string | null = null;
+  private campfirePrompt: HudSnapshot['campfirePrompt'] = null;
   private quests: Quest[] = [];
   private shopItems: ShopItem[] = [];
   private shopRerollCost = 25;
@@ -251,6 +334,33 @@ export class TowerEngine {
   private hurtVignette = 0;
   private bossEnragePulse = 0;
   private hoveredWorldItem: HudSnapshot['hoveredWorldItem'] = null;
+  private terrainCanvas: HTMLCanvasElement | null = null;
+  private terrainCtx: CanvasRenderingContext2D | null = null;
+  private terrainBakedQuality: GraphicsQuality | null = null;
+  private terrainFullyPreloaded = false;
+  private lastStreamTx = -999;
+  private lastStreamTy = -999;
+  private miniImgCanvas: HTMLCanvasElement | null = null;
+  private miniImgCtx: CanvasRenderingContext2D | null = null;
+  private miniImgData: ImageData | null = null;
+  private miniMapTimer = 0;
+  private loadingState: HudSnapshot['loadingState'] = null;
+  private loadingJob: {
+    floor: number;
+    stage: 'sprites' | 'blueprint' | 'materialize' | 'terrain' | 'enemies' | 'finalize';
+    spriteKeys: string[];
+    spriteIdx: number;
+    matRow: number;
+    bakeRow: number;
+    spawnKeys: number[];
+    spawnIdx: number;
+    savedAtCamp: boolean;
+    toastText: string;
+    toastColor: string;
+    saveAfter: boolean;
+    tip: string;
+  } | null = null;
+  private spritesPrewarmed = false;
   private gamepad = new GamepadManager();
   private gamepadConnected = false;
   private activeInputDevice: InputDevice = 'kbm';
@@ -353,7 +463,10 @@ export class TowerEngine {
     };
     this.boundMouseLeave = () => {
       this.inCv = 0;
-      this.hoveredWorldItem = null;
+      if (this.hoveredWorldItem) {
+        this.hoveredWorldItem = null;
+        this.emit();
+      }
     };
     this.boundWheel = (e) => this.handleWheel(e);
     // Kill right-click context menu EVERYWHERE on the game window
@@ -459,6 +572,12 @@ export class TowerEngine {
     window.removeEventListener('resize', this.boundResize);
     document.removeEventListener('fullscreenchange', this.boundFsChange);
     document.removeEventListener('webkitfullscreenchange', this.boundFsChange);
+    this.loadingJob = null;
+    this.terrainCanvas = null;
+    this.terrainCtx = null;
+    this.miniImgCanvas = null;
+    this.miniImgCtx = null;
+    this.miniImgData = null;
     this.audio.dispose();
   }
 
@@ -538,9 +657,14 @@ export class TowerEngine {
       const raw = localStorage.getItem(STORAGE_SETTINGS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
+        const normVol = (v: unknown, fb: number) =>
+          typeof v === 'number' && Number.isFinite(v) ? clamp(v, 0, 1) : fb;
         return {
           ...DEFAULT_SETTINGS,
           ...parsed,
+          masterVol: normVol(parsed.masterVol, DEFAULT_SETTINGS.masterVol),
+          musicVol: normVol(parsed.musicVol, DEFAULT_SETTINGS.musicVol),
+          sfxVol: normVol(parsed.sfxVol, DEFAULT_SETTINGS.sfxVol),
           bindings: { ...DEFAULT_SETTINGS.bindings, ...(parsed.bindings ?? {}) },
         };
       }
@@ -553,9 +677,20 @@ export class TowerEngine {
   public saveSettings(next: Settings): void {
     // Enforce mid-run difficulty lock so difficulty cannot be changed once a run is active
     const difficulty = this.mode !== 'menu' ? this.settings.difficulty : next.difficulty;
-    this.settings = { ...next, difficulty, bindings: { ...next.bindings } };
+    this.settings = {
+      ...next,
+      masterVol: clamp(next.masterVol, 0, 1),
+      musicVol: clamp(next.musicVol, 0, 1),
+      sfxVol: clamp(next.sfxVol, 0, 1),
+      difficulty,
+      bindings: { ...next.bindings },
+    };
     this.audio.updateSettings(this.settings);
+    if (!this.settings.muted) this.audio.unlock();
     this.applyResolution(false);
+    if (this.dungeon && this.terrainFullyPreloaded && this.settings.quality !== this.terrainBakedQuality) {
+      this.bakeTerrainFull();
+    }
     try {
       localStorage.setItem(STORAGE_SETTINGS_KEY, JSON.stringify(this.settings));
     } catch {
@@ -586,8 +721,15 @@ export class TowerEngine {
     }
   }
 
-  public saveRun(): void {
+  public saveRun(savedAtCamp = false): void {
     if (this.mode === 'menu' || this.mode === 'gameOver' || this.mode === 'victory') return;
+    if (savedAtCamp) {
+      this.savedAtCampFloor = this.floor;
+      this.savedCheckpointCampfireId =
+        this.checkpoint && this.checkpoint.floor === this.floor ? this.checkpoint.campfireId : null;
+    }
+    const keepCampFlag =
+      savedAtCamp || (this.savedAtCampFloor === this.floor && this.checkpoint?.floor === this.floor);
     const stats = this.getStats();
     const state: SaveState = {
       version: 1,
@@ -612,6 +754,15 @@ export class TowerEngine {
       difficulty: this.settings.difficulty,
       companionMode: this.companionMode,
       companionUnlocked: this.companionUnlocked,
+      savedAtCamp: keepCampFlag || undefined,
+      checkpointCampfireId:
+        keepCampFlag && this.checkpoint?.floor === this.floor
+          ? this.checkpoint.campfireId
+          : this.savedCheckpointCampfireId ?? undefined,
+      runSeed: this.runSeed,
+      statPoints: this.statPoints,
+      allocatedStats: { ...this.allocatedStats },
+      weaponMastery: this.weaponMastery,
     };
     try {
       localStorage.setItem(STORAGE_SAVE_KEY, JSON.stringify(state));
@@ -626,6 +777,60 @@ export class TowerEngine {
     } catch {
       // ignore
     }
+  }
+
+  private static makeRunSeed(): number {
+    return ((Math.random() * 0xffffffff) >>> 0) || 0x9e3779b9;
+  }
+
+  private static loadOrCreateRunSeed(): number {
+    try {
+      const raw = localStorage.getItem('tower_active_run_seed');
+      if (raw) {
+        const n = Number(raw);
+        if (Number.isFinite(n) && n > 0) return n >>> 0;
+      }
+    } catch {
+      // ignore
+    }
+    const seed = TowerEngine.makeRunSeed();
+    try {
+      localStorage.setItem('tower_active_run_seed', String(seed));
+    } catch {
+      // ignore
+    }
+    return seed;
+  }
+
+  private persistRunSeed(seed: number): void {
+    this.runSeed = seed >>> 0;
+    try {
+      localStorage.setItem('tower_active_run_seed', String(this.runSeed));
+    } catch {
+      // ignore
+    }
+  }
+
+  private rotateRunSeed(): void {
+    this.persistRunSeed(TowerEngine.makeRunSeed());
+  }
+
+  private floorSeedFor(floor: number): number {
+    let h = this.runSeed ^ Math.imul(floor + 1, 0x9e3779b1);
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    return (h ^ (h >>> 16)) >>> 0;
+  }
+
+  private completeRunVictory(): void {
+    this.mode = 'victory';
+    this.checkpoint = null;
+    this.savedAtCampFloor = null;
+    this.savedCheckpointCampfireId = null;
+    this.campfirePrompt = null;
+    this.clearSave();
+    this.rotateRunSeed();
+    this.audio.setMood('sanctuary');
   }
 
   // --- CAMERA SYSTEM (Patch 0.01: seamless follow + smooth quadratic edge pan + look-ahead) ---
@@ -731,19 +936,24 @@ export class TowerEngine {
     this.lootFoundCount = 0;
     this.runTimeSec = 0;
     this.equipped = createStarterEquipment(classId);
-    this.inventory = [
-      generateItem(1, difficulty, { slot: 'ring', rarity: 'uncommon', classHint: classId }),
-    ];
-    this.skillRanks = {};
-    this.unlockedAbilities = [STARTER_ABILITY[classId]];
-    this.equippedAbilities = [STARTER_ABILITY[classId], null, null, null];
+    this.inventory = [];
+    this.statPoints = 0;
+    this.allocatedStats = { ...DEFAULT_ALLOCATED_STATS };
+    this.weaponMastery = this.createEmptyWeaponMastery();
+    const startTreeId = getWeaponTreeId(this.equipped.weapon);
+    this.weaponMastery[startTreeId].points = 1; // Starting Mastery Point to explore your weapon web
+    this.syncActiveWeaponTree();
     this.abilityCooldowns = [0, 0, 0, 0];
     this.activeDialogue = null;
+    this.checkpoint = null;
+    this.savedAtCampFloor = null;
+    this.savedCheckpointCampfireId = null;
+    this.campfirePrompt = null;
     this.pl.level = 1;
     this.pl.xp = 0;
-    this.pl.gold = 45;
-    this.pl.potions = 3;
-    this.pl.skillPoints = 2;
+    this.pl.gold = 15;
+    this.pl.potions = 1;
+    this.pl.skillPoints = 1;
     this.pl.warCryTimer = 0;
     this.pl.smokeVeilTimer = 0;
     this.pl.stridePhase = 0;
@@ -759,11 +969,12 @@ export class TowerEngine {
     this.pl.hp = stats.maxHp;
     this.pl.mana = stats.maxMana;
 
-    this.startFloor(1);
-    this.mode = 'play';
-    this.showToast(`Floor 1 · ${FLOOR_THEMES[0].name}`, '#d99a3e');
-    this.saveRun();
-    this.emit();
+    this.beginFloorLoad(1, {
+      savedAtCamp: false,
+      saveAfter: true,
+      toastText: `Floor 1 · ${FLOOR_THEMES[0].name}`,
+      toastColor: '#d99a3e',
+    });
   }
 
   public continueRun(): void {
@@ -781,23 +992,51 @@ export class TowerEngine {
       this.pl.skillPoints = s.skillPoints;
       this.equipped = s.equipped ?? createStarterEquipment(this.classId);
       this.inventory = s.inventory ?? [];
-      this.skillRanks = s.skillRanks ?? {};
-      const starter = STARTER_ABILITY[this.classId];
-      const unlocked = new Set<string>(s.unlockedAbilities?.length ? s.unlockedAbilities : [starter]);
-      unlocked.add(starter);
-      for (const node of SKILL_TREES[this.classId]) {
-        if (node.unlockAbilityId && (this.skillRanks[node.id] ?? 0) > 0) {
-          unlocked.add(node.unlockAbilityId);
+      this.statPoints = s.statPoints ?? Math.max(0, (s.level - 1) * 3);
+      this.allocatedStats = { ...DEFAULT_ALLOCATED_STATS, ...(s.allocatedStats ?? {}) };
+      this.weaponMastery = this.createEmptyWeaponMastery();
+      if (s.weaponMastery) {
+        for (const id of ALL_WEAPON_TREE_IDS) {
+          const savedM = s.weaponMastery[id];
+          if (savedM) {
+            const starter = WEAPON_TREES[id].starterAbilityId;
+            const unlocked = new Set<string>(savedM.unlockedAbilities?.length ? savedM.unlockedAbilities : [starter]);
+            unlocked.add(starter);
+            for (const node of WEAPON_TREES[id].tree.nodes) {
+              if (node.unlockAbilityId && (savedM.ranks?.[node.id] ?? 0) > 0) {
+                unlocked.add(node.unlockAbilityId);
+              }
+            }
+            const slots =
+              savedM.equippedAbilities && savedM.equippedAbilities.length === 4
+                ? savedM.equippedAbilities.map((abId) => (abId && unlocked.has(abId) ? abId : null))
+                : [starter, null, null, null];
+            if (!slots.some((abId) => abId !== null)) slots[0] = starter;
+            this.weaponMastery[id] = {
+              level: Math.max(1, savedM.level ?? 1),
+              xp: Math.max(0, savedM.xp ?? 0),
+              points: Math.max(0, savedM.points ?? 0),
+              ranks: { ...(savedM.ranks ?? {}) },
+              unlockedAbilities: [...unlocked],
+              equippedAbilities: slots,
+            };
+          }
         }
+      } else {
+        // Migrate pre-0.06 save: grant any legacy unspent skillPoints as Mastery Points on equipped weapon
+        const startTreeId = getWeaponTreeId(this.equipped.weapon);
+        this.weaponMastery[startTreeId].points = Math.max(1, s.skillPoints ?? 1);
       }
-      this.unlockedAbilities = [...unlocked];
-      const savedSlots = s.equippedAbilities && s.equippedAbilities.length === 4
-        ? s.equippedAbilities.map((id) => (id && unlocked.has(id) ? id : null))
-        : [starter, null, null, null];
-      if (!savedSlots.some((id) => id !== null)) savedSlots[0] = starter;
-      this.equippedAbilities = savedSlots;
+      this.syncActiveWeaponTree();
       this.abilityCooldowns = [0, 0, 0, 0];
       this.activeDialogue = null;
+      this.campfirePrompt = null;
+      if (typeof s.runSeed === 'number' && Number.isFinite(s.runSeed) && s.runSeed > 0) {
+        this.persistRunSeed(s.runSeed);
+      }
+      this.savedAtCampFloor = s.savedAtCamp ? this.floor : null;
+      this.savedCheckpointCampfireId = s.checkpointCampfireId ?? null;
+      this.checkpoint = null;
       this.quests = s.quests?.length ? s.quests : createInitialQuests();
       this.totalKills = s.totalKills ?? 0;
       this.runTimeSec = s.runTimeSec ?? 0;
@@ -808,15 +1047,24 @@ export class TowerEngine {
       const stats = this.getStats();
       this.pl.hp = Math.round(stats.maxHp * (s.hpRatio ?? 1));
       this.pl.mana = Math.round(stats.maxMana * (s.manaRatio ?? 1));
-      this.startFloor(this.floor);
-      this.mode = 'play';
-      this.emit();
+      this.beginFloorLoad(this.floor, {
+        savedAtCamp: Boolean(s.savedAtCamp),
+        saveAfter: false,
+        toastText: s.savedAtCamp ? 'Resumed at Sanctuary Campfire!' : `Floor ${this.floor} · ${FLOOR_THEMES[Math.min(FLOOR_THEMES.length - 1, this.floor - 1)].name}`,
+        toastColor: s.savedAtCamp ? '#ffbd59' : '#d99a3e',
+      });
     } catch {
       this.startNewRun(this.classId, this.settings.difficulty);
     }
   }
 
-  private createEnemyFromTemplate(tpl: EnemyTemplate, x: number, y: number, isBossRoom = false): Enemy {
+  private createEnemyFromTemplate(
+    tpl: EnemyTemplate,
+    x: number,
+    y: number,
+    isBossRoom = false,
+    isHorde = false
+  ): Enemy {
     const diff = DIFFICULTY_MODS[this.settings.difficulty];
     // Post-Floor-5 difficulty spike: Upper Spire demands tactical positioning, no snowballing!
     const post5 = Math.max(0, this.floor - 5);
@@ -826,10 +1074,11 @@ export class TowerEngine {
       : tpl.isMimic
       ? 1 + (this.floor - 1) * 0.22 + (post5 > 0 ? 0.35 + post5 * 0.25 : 0)
       : floorScale;
+    const hordeHpMult = isHorde ? 0.78 : 1;
     const dmgScale = isBossRoom
       ? 1
       : 1 + (this.floor - 1) * 0.14 + (post5 > 0 ? 0.35 + post5 * 0.22 : 0);
-    const maxHp = Math.round(tpl.hp * mult * diff.enemyHp);
+    const maxHp = Math.max(10, Math.round(tpl.hp * mult * diff.enemyHp * hordeHpMult));
     return {
       id: eid('en'),
       templateId: tpl.id,
@@ -839,20 +1088,21 @@ export class TowerEngine {
       y,
       hp: maxHp,
       maxHp,
-      damage: Math.round(tpl.damage * dmgScale * diff.enemyDmg),
+      damage: Math.round(tpl.damage * dmgScale * diff.enemyDmg * (isHorde ? 0.88 : 1)),
       armor: tpl.armor + Math.floor((this.floor - 1) / 3) + (isBossRoom ? 0 : post5 * 2),
-      speed: tpl.speed + (isBossRoom ? 0 : post5 * 3),
+      speed: tpl.speed + (isBossRoom ? 0 : post5 * 3) + (isHorde ? 4 : 0),
       range: tpl.range,
       attackCd: tpl.attackCd * (post5 > 0 && !isBossRoom ? Math.max(0.76, 1 - post5 * 0.04) : 1),
       attackTimer: 0.4 + Math.random() * 0.5,
-      xp: tpl.isMimic ? 0 : Math.round(tpl.xp * (1 + (this.floor - 1) * 0.12) * diff.xpBonus),
-      gold: tpl.isMimic ? 0 : Math.round(tpl.gold * (1 + (this.floor - 1) * 0.14)),
+      xp: tpl.isMimic ? 0 : Math.round(tpl.xp * (1 + (this.floor - 1) * 0.12) * diff.xpBonus * (isHorde ? 0.72 : 1)),
+      gold: tpl.isMimic ? 0 : Math.round(tpl.gold * (1 + (this.floor - 1) * 0.14) * (isHorde ? 0.65 : 1)),
       isRanged: !!tpl.isRanged,
       projColor: tpl.projColor ?? '#d47cff',
       size: tpl.size,
       isMiniBoss: !!tpl.isMiniBoss,
       isBoss: !!tpl.isBoss,
       isMimic: !!tpl.isMimic,
+      isHorde,
       hitFlash: 0,
       facing: -1,
       animTime: Math.random() * 10,
@@ -879,7 +1129,7 @@ export class TowerEngine {
 
   private startFloor(floor: number): void {
     this.floor = floor;
-    this.dungeon = generateDungeon(floor);
+    this.dungeon = generateDungeon(floor, this.floorSeedFor(floor));
     this.floorCleared = false;
     this.floorKills = 0;
     this.floorGoldEarned = 0;
@@ -906,10 +1156,22 @@ export class TowerEngine {
     this.pl.targetLeverId = null;
     this.pl.targetBrazierId = null;
     this.pl.targetNpcId = null;
+    this.pl.targetCampfireId = null;
     this.pl.targetLootId = null;
+    this.pl.trapHitCooldown = 0;
     this.pl.moveMarker = null;
     this.pl.dashTimer = 0;
     this.activeDialogue = null;
+    this.campfirePrompt = null;
+    if (this.checkpoint && this.checkpoint.floor !== floor) {
+      this.checkpoint = null;
+    }
+    this.hoveredWorldItem = null;
+    this.terrainFullyPreloaded = false;
+    this.terrainBakedQuality = null;
+    this.lastStreamTx = -999;
+    this.lastStreamTy = -999;
+    this.miniMapTimer = 0;
     this.bossEnragePulse = 0;
 
     // Companion placement & Floor 6 unlock celebration!
@@ -932,7 +1194,12 @@ export class TowerEngine {
     this.enemySpawnByTile.clear();
     const pool = ENEMY_TEMPLATES.filter((e) => floor >= e.minFloor && floor <= e.maxFloor);
     for (const sp of this.dungeon.enemySpawns) {
-      let tpl = pool[Math.floor(Math.random() * pool.length)] ?? ENEMY_TEMPLATES[0];
+      let tpl = sp.templateId
+        ? this.getTemplateById(sp.templateId)
+        : pool[Math.floor(Math.random() * pool.length)] ?? ENEMY_TEMPLATES[0];
+      if (sp.templateId && (floor < tpl.minFloor || floor > tpl.maxFloor)) {
+        tpl = pool[Math.floor(Math.random() * pool.length)] ?? ENEMY_TEMPLATES[0];
+      }
       if (sp.isBossRoom) {
         tpl = floor === BOSS_FLOOR ? BOSS_TEMPLATE : MINIBOSS_TEMPLATE;
       }
@@ -1011,7 +1278,7 @@ export class TowerEngine {
           ? BOSS_TEMPLATE
           : MINIBOSS_TEMPLATE
         : this.getTemplateById(sp.templateId ?? 'skeleton');
-      this.enemies.push(this.createEnemyFromTemplate(tpl, sp.x, sp.y, sp.isBossRoom));
+      this.enemies.push(this.createEnemyFromTemplate(tpl, sp.x, sp.y, sp.isBossRoom, !!sp.isHorde));
     }
   }
 
@@ -1027,31 +1294,403 @@ export class TowerEngine {
     const plTx = Math.floor(this.pl.x / TILE);
     const plTy = Math.floor(this.pl.y / TILE);
 
-    // Derive half-viewport span so when centered on the player, the full view + 10+ blocks are ready
-    const halfViewW = Math.ceil(this.vw() / 2 / TILE);
-    const halfViewH = Math.ceil(this.vh() / 2 / TILE);
+    // If the entire floor is preloaded and the player hasn't crossed a tile, skip redundant grid scans
+    if (this.terrainFullyPreloaded && plTx === this.lastStreamTx && plTy === this.lastStreamTy) {
+      return;
+    }
+    this.lastStreamTx = plTx;
+    this.lastStreamTy = plTy;
 
-    const speedBonus = Math.max(0, Math.ceil((stats.moveSpeed - 90) / 28));
-    const padX = halfViewW + 10 + speedBonus;
-    const padY = halfViewH + 10 + speedBonus;
-    const vx = this.pl.vx;
-    const vy = this.pl.vy;
-    const leadRight = vx > 4 ? Math.ceil((vx * 0.35) / TILE) : 0;
-    const leadLeft = vx < -4 ? Math.ceil((-vx * 0.35) / TILE) : 0;
-    const leadDown = vy > 4 ? Math.ceil((vy * 0.35) / TILE) : 0;
-    const leadUp = vy < -4 ? Math.ceil((-vy * 0.35) / TILE) : 0;
+    if (!this.terrainFullyPreloaded) {
+      const halfViewW = Math.ceil(this.vw() / 2 / TILE);
+      const halfViewH = Math.ceil(this.vh() / 2 / TILE);
+      const speedBonus = Math.max(0, Math.ceil((stats.moveSpeed - 90) / 28));
+      const padX = halfViewW + 10 + speedBonus;
+      const padY = halfViewH + 10 + speedBonus;
+      const vx = this.pl.vx;
+      const vy = this.pl.vy;
+      const leadRight = vx > 4 ? Math.ceil((vx * 0.35) / TILE) : 0;
+      const leadLeft = vx < -4 ? Math.ceil((-vx * 0.35) / TILE) : 0;
+      const leadDown = vy > 4 ? Math.ceil((vy * 0.35) / TILE) : 0;
+      const leadUp = vy < -4 ? Math.ceil((-vy * 0.35) / TILE) : 0;
 
-    materializeTilesInRect(
-      this.dungeon,
-      plTx - padX - leadLeft,
-      plTy - padY - leadUp,
-      plTx + padX + leadRight,
-      plTy + padY + leadDown,
-      (tx, ty) => this.spawnPendingEnemiesAtTile(tx, ty)
-    );
+      materializeTilesInRect(
+        this.dungeon,
+        plTx - padX - leadLeft,
+        plTy - padY - leadUp,
+        plTx + padX + leadRight,
+        plTy + padY + leadDown,
+        (tx, ty) => this.spawnPendingEnemiesAtTile(tx, ty)
+      );
+    }
 
     // Only tiles near the player stay active & become explored; camera panning never explores
     updateActiveAndExplore(this.dungeon, this.pl.x, this.pl.y, 11, 9);
+  }
+
+  private beginFloorLoad(
+    floor: number,
+    opts: { savedAtCamp: boolean; saveAfter: boolean; toastText: string; toastColor: string }
+  ): void {
+    const tips = [
+      'Rest and save your progress at flickering Campfire sanctuaries on every floor.',
+      'Heavy Shields can be equipped in your main hand to bash enemies, or off-hand with a weapon.',
+      'Step on Rune Plates in order (I → II → III) to unseal locked vault chests.',
+      'Hidden floor traps blend into stone tiles — watch carefully as you explore.',
+      'Fight with any weapon to earn its Mastery XP and unlock its unique skill web.',
+      'Every character level grants +3 Stat Points — tap the HUD badge to spend them anytime.',
+    ];
+    const targetFloor = Math.max(1, Math.min(MAX_FLOORS, floor));
+    const floorName = FLOOR_THEMES[Math.min(FLOOR_THEMES.length - 1, targetFloor - 1)].name;
+    this.hoveredWorldItem = null;
+    this.activeDialogue = null;
+    this.mode = 'loading';
+    this.loadingJob = {
+      floor: targetFloor,
+      stage: this.spritesPrewarmed ? 'blueprint' : 'sprites',
+      spriteKeys: this.spritesPrewarmed ? [] : getAllSpriteKeys(),
+      spriteIdx: 0,
+      matRow: 0,
+      bakeRow: 0,
+      spawnKeys: [],
+      spawnIdx: 0,
+      savedAtCamp: opts.savedAtCamp,
+      saveAfter: opts.saveAfter,
+      toastText: opts.toastText,
+      toastColor: opts.toastColor,
+      tip: tips[(targetFloor - 1) % tips.length],
+    };
+    this.loadingState = {
+      progress: 4,
+      phase: this.spritesPrewarmed ? 'Preparing floor blueprint' : 'Preloading 16-bit sprite assets',
+      floor: targetFloor,
+      floorName,
+      tip: this.loadingJob.tip,
+    };
+    this.emit();
+  }
+
+  private ensureTerrainCanvas(): void {
+    if (!this.terrainCanvas || this.terrainCanvas.width !== WORLD_W || this.terrainCanvas.height !== WORLD_H) {
+      const cv = document.createElement('canvas');
+      cv.width = WORLD_W;
+      cv.height = WORLD_H;
+      this.terrainCanvas = cv;
+      this.terrainCtx = cv.getContext('2d');
+    }
+    if (this.terrainCtx) this.terrainCtx.imageSmoothingEnabled = false;
+  }
+
+  private bakeTerrainRows(yStart: number, yEnd: number): void {
+    if (!this.dungeon) return;
+    this.ensureTerrainCanvas();
+    const x = this.terrainCtx;
+    if (!x) return;
+    const theme = FLOOR_THEMES[Math.min(FLOOR_THEMES.length - 1, this.floor - 1)];
+    const q = this.settings.quality;
+    const isLowish = q === 'potato' || q === 'low';
+    const minY = Math.max(0, yStart);
+    const maxY = Math.min(GRID_H, yEnd);
+
+    for (let ty = minY; ty < maxY; ty++) {
+      const row = ty * GRID_W;
+      const py = ty * TILE;
+      for (let tx = 0; tx < GRID_W; tx++) {
+        const idx = row + tx;
+        const px = tx * TILE;
+        const val = this.dungeon.grid[idx];
+        const hash = this.dungeon.tileDecor[idx];
+
+        if (val === 0) {
+          const southFloor = tileAt(this.dungeon, tx, ty + 1) > 0;
+          const northFloor = tileAt(this.dungeon, tx, ty - 1) > 0;
+          const westFloor = tileAt(this.dungeon, tx - 1, ty) > 0;
+          const eastFloor = tileAt(this.dungeon, tx + 1, ty) > 0;
+          x.fillStyle = theme.wallTop;
+          x.fillRect(px, py, TILE, TILE);
+
+          if (!isLowish && !southFloor && hash > 190) {
+            x.fillStyle = 'rgba(0,0,0,0.24)';
+            x.fillRect(px + (hash % 7) + 1, py + 3, 6, 1);
+            x.fillRect(px + 2, py + 11, 5, 1);
+          }
+          if (northFloor) {
+            x.fillStyle = 'rgba(255,255,255,0.08)';
+            x.fillRect(px, py, TILE, 2);
+            x.fillStyle = 'rgba(0,0,0,0.3)';
+            x.fillRect(px, py + 2, TILE, 1);
+          }
+          if (westFloor) {
+            x.fillStyle = 'rgba(255,255,255,0.07)';
+            x.fillRect(px, py, 2, TILE);
+          }
+          if (eastFloor) {
+            x.fillStyle = 'rgba(0,0,0,0.35)';
+            x.fillRect(px + TILE - 2, py, 2, TILE);
+          }
+          if (southFloor) {
+            x.fillStyle = 'rgba(255,255,255,0.12)';
+            x.fillRect(px, py + 3, TILE, 1);
+            x.fillStyle = 'rgba(0,0,0,0.45)';
+            x.fillRect(px, py + 4, TILE, 1);
+            x.fillStyle = theme.wallFace;
+            x.fillRect(px, py + 5, TILE, 11);
+            x.fillStyle = 'rgba(255,255,255,0.06)';
+            x.fillRect(px, py + 5, TILE, 3);
+            x.fillStyle = 'rgba(0,0,0,0.22)';
+            x.fillRect(px, py + 13, TILE, 3);
+            x.fillStyle = 'rgba(0,0,0,0.48)';
+            x.fillRect(px, py + 8, TILE, 1);
+            x.fillRect(px, py + 12, TILE, 1);
+            const off = (tx + ty) % 2 === 0 ? 0 : 4;
+            x.fillRect(px + ((5 + off) % 14), py + 5, 1, 3);
+            x.fillRect(px + ((12 + off) % 14), py + 9, 1, 3);
+            x.fillRect(px + ((3 + off) % 14), py + 13, 1, 2);
+            if (!isLowish && hash > 120) {
+              x.fillStyle = 'rgba(255,255,255,0.09)';
+              x.fillRect(px + ((6 + off) % 12), py + 6, 3, 1);
+              x.fillRect(px + ((1 + off) % 11), py + 10, 4, 1);
+            }
+            x.fillStyle = '#09070e';
+            x.fillRect(px, py + 15, TILE, 1);
+            if (!isLowish) {
+              if (hash > 238 && this.floor >= 5) {
+                x.fillStyle = this.floor === 10 ? '#5c2670' : '#6e232c';
+                x.fillRect(px + 5, py + 5, 6, 8);
+                x.fillStyle = this.floor === 10 ? '#8c3da8' : '#9c3441';
+                x.fillRect(px + 6, py + 5, 4, 6);
+                x.fillStyle = '#d9b15f';
+                x.fillRect(px + 5, py + 5, 6, 1);
+                x.fillRect(px + 7, py + 8, 2, 2);
+                x.fillStyle = '#33121a';
+                x.fillRect(px + 5, py + 13, 2, 1);
+                x.fillRect(px + 9, py + 13, 2, 1);
+              } else if (hash > 224) {
+                x.fillStyle = '#474354';
+                for (let cy = 5; cy <= 12; cy += 2) {
+                  x.fillRect(px + 10, py + cy, 1, 1);
+                  x.fillRect(px + 11, py + cy + 1, 1, 1);
+                }
+              } else if (hash < 28 && (this.floor === 2 || this.floor === 4)) {
+                x.fillStyle = '#315e3b';
+                x.fillRect(px + 2, py + 5, 3, 4);
+                x.fillRect(px + 4, py + 5, 2, 6);
+                x.fillStyle = '#4e8a58';
+                x.fillRect(px + 3, py + 5, 1, 3);
+              }
+            }
+          }
+        } else {
+          const checker = (tx + ty) % 2 === 0;
+          x.fillStyle = val === 2 ? theme.floorAccent : checker ? theme.floorA : theme.floorB;
+          x.fillRect(px, py, TILE, TILE);
+          x.fillStyle = 'rgba(255,255,255,0.035)';
+          x.fillRect(px + 1, py + 1, TILE - 2, 1);
+          x.fillRect(px + 1, py + 1, 1, TILE - 2);
+          x.fillStyle = 'rgba(0,0,0,0.28)';
+          x.fillRect(px, py + 15, TILE, 1);
+          x.fillRect(px + 15, py, 1, TILE);
+          if (!isLowish && val !== 2) {
+            x.fillStyle = 'rgba(0,0,0,0.16)';
+            if (hash % 3 === 0) x.fillRect(px, py + 8, TILE, 1);
+            else if (hash % 3 === 1) x.fillRect(px + 8, py, 1, TILE);
+          }
+          if (!isLowish) {
+            if (tileAt(this.dungeon, tx, ty - 1) === 0) {
+              x.fillStyle = 'rgba(0,0,0,0.48)';
+              x.fillRect(px, py, TILE, 5);
+              x.fillStyle = 'rgba(0,0,0,0.18)';
+              x.fillRect(px, py + 5, TILE, 3);
+            }
+            if (tileAt(this.dungeon, tx - 1, ty) === 0) {
+              x.fillStyle = 'rgba(0,0,0,0.28)';
+              x.fillRect(px, py, 3, TILE);
+            }
+            if (tileAt(this.dungeon, tx + 1, ty) === 0) {
+              x.fillStyle = 'rgba(0,0,0,0.18)';
+              x.fillRect(px + TILE - 2, py, 2, TILE);
+            }
+          }
+          if (val === 2) {
+            x.fillStyle = this.floor === 10 ? 'rgba(223,105,255,0.22)' : 'rgba(217,154,62,0.2)';
+            x.fillRect(px + 1, py + 1, TILE - 2, 1);
+            x.fillRect(px + 1, py + 14, TILE - 2, 1);
+            if (!isLowish) {
+              x.fillStyle = this.floor === 10 ? 'rgba(223,105,255,0.09)' : 'rgba(217,154,62,0.09)';
+              x.fillRect(px + 3, py + 3, TILE - 6, TILE - 6);
+              if (checker) {
+                x.fillStyle = this.floor === 10 ? 'rgba(255,210,255,0.09)' : 'rgba(255,230,170,0.08)';
+                x.fillRect(px + 7, py + 7, 2, 2);
+              }
+            }
+          } else if (q !== 'potato' && hash < 24) {
+            x.fillStyle = 'rgba(0,0,0,0.38)';
+            x.fillRect(px + 3, py + 5, 4, 1);
+            x.fillRect(px + 6, py + 6, 3, 1);
+            x.fillRect(px + 8, py + 7, 1, 2);
+          } else if (!isLowish && hash > 236 && (this.floor === 2 || this.floor === 4)) {
+            if (this.floor === 2) {
+              x.fillStyle = 'rgba(42,92,118,0.45)';
+              x.fillRect(px + 3, py + 5, 8, 5);
+              x.fillStyle = 'rgba(130,205,235,0.28)';
+              x.fillRect(px + 5, py + 6, 3, 1);
+            } else {
+              x.fillStyle = 'rgba(65,126,76,0.45)';
+              x.fillRect(px + 2, py + 10, 4, 2);
+              x.fillRect(px + 4, py + 9, 2, 1);
+            }
+          } else if (!isLowish && hash > 214) {
+            x.fillStyle = 'rgba(255,255,255,0.055)';
+            x.fillRect(px + ((tx * 3) % 10) + 3, py + ((ty * 5) % 10) + 3, 2, 1);
+          }
+        }
+      }
+    }
+  }
+
+  private bakeTerrainFull(): void {
+    this.bakeTerrainRows(0, GRID_H);
+    this.terrainBakedQuality = this.settings.quality;
+  }
+
+  private stepLoadingJob(): void {
+    const job = this.loadingJob;
+    if (!job) return;
+    const floorName = FLOOR_THEMES[Math.min(FLOOR_THEMES.length - 1, job.floor - 1)].name;
+
+    if (job.stage === 'sprites') {
+      job.spriteIdx = warmSpriteDataUrlBatch(job.spriteKeys, job.spriteIdx, 14);
+      const frac = job.spriteKeys.length > 0 ? job.spriteIdx / job.spriteKeys.length : 1;
+      this.loadingState = {
+        progress: 4 + frac * 18,
+        phase: 'Preloading 16-bit sprites & icons',
+        floor: job.floor,
+        floorName,
+        tip: job.tip,
+      };
+      if (job.spriteIdx >= job.spriteKeys.length) {
+        this.spritesPrewarmed = true;
+        job.stage = 'blueprint';
+      }
+      this.emit();
+      return;
+    }
+
+    if (job.stage === 'blueprint') {
+      this.startFloor(job.floor);
+      job.matRow = 0;
+      job.stage = 'materialize';
+      this.loadingState = {
+        progress: 26,
+        phase: 'Carving chambers & corridors',
+        floor: job.floor,
+        floorName,
+        tip: job.tip,
+      };
+      this.emit();
+      return;
+    }
+
+    if (job.stage === 'materialize') {
+      const nextRow = Math.min(GRID_H, job.matRow + 20);
+      materializeTilesInRect(this.dungeon, 0, job.matRow, GRID_W - 1, nextRow - 1);
+      job.matRow = nextRow;
+      const frac = job.matRow / GRID_H;
+      this.loadingState = {
+        progress: 26 + frac * 22,
+        phase: 'Materializing dungeon rooms & props',
+        floor: job.floor,
+        floorName,
+        tip: job.tip,
+      };
+      if (job.matRow >= GRID_H) {
+        job.bakeRow = 0;
+        job.stage = 'terrain';
+        this.ensureTerrainCanvas();
+      }
+      this.emit();
+      return;
+    }
+
+    if (job.stage === 'terrain') {
+      const nextRow = Math.min(GRID_H, job.bakeRow + 12);
+      this.bakeTerrainRows(job.bakeRow, nextRow);
+      job.bakeRow = nextRow;
+      const frac = job.bakeRow / GRID_H;
+      this.loadingState = {
+        progress: 48 + frac * 34,
+        phase: 'Baking high-FPS terrain cache',
+        floor: job.floor,
+        floorName,
+        tip: job.tip,
+      };
+      if (job.bakeRow >= GRID_H) {
+        this.terrainBakedQuality = this.settings.quality;
+        job.spawnKeys = Array.from(this.enemySpawnByTile.keys());
+        job.spawnIdx = 0;
+        job.stage = 'enemies';
+      }
+      this.emit();
+      return;
+    }
+
+    if (job.stage === 'enemies') {
+      const end = Math.min(job.spawnKeys.length, job.spawnIdx + 28);
+      for (let i = job.spawnIdx; i < end; i++) {
+        const key = job.spawnKeys[i];
+        const tx = key % GRID_W;
+        const ty = Math.floor(key / GRID_W);
+        this.spawnPendingEnemiesAtTile(tx, ty);
+      }
+      job.spawnIdx = end;
+      const frac = job.spawnKeys.length > 0 ? job.spawnIdx / job.spawnKeys.length : 1;
+      this.loadingState = {
+        progress: 82 + frac * 14,
+        phase: 'Deploying patrols & guardian hordes',
+        floor: job.floor,
+        floorName,
+        tip: job.tip,
+      };
+      if (job.spawnIdx >= job.spawnKeys.length) {
+        job.stage = 'finalize';
+      }
+      this.emit();
+      return;
+    }
+
+    // finalize
+    this.terrainFullyPreloaded = true;
+    if (job.savedAtCamp) {
+      const targetId = this.savedCheckpointCampfireId;
+      const cf =
+        (targetId ? this.dungeon.campfires.find((c) => c.id === targetId) : undefined) ??
+        this.dungeon.campfires[0] ??
+        this.dungeon.pendingCampfires[0];
+      if (cf) {
+        for (const other of this.dungeon.campfires) other.isCheckpoint = false;
+        cf.isCheckpoint = true;
+        this.checkpoint = { floor: job.floor, x: cf.x, y: cf.y, campfireId: cf.id };
+        this.pl.x = cf.x;
+        this.pl.y = cf.y + 18;
+        this.pl.lastX = this.pl.x;
+        this.pl.lastY = this.pl.y;
+        this.companionX = this.pl.x - 18;
+        this.companionY = this.pl.y + 6;
+      }
+    }
+    this.camCenter(1, true);
+    this.lastStreamTx = -999;
+    this.lastStreamTy = -999;
+    updateActiveAndExplore(this.dungeon, this.pl.x, this.pl.y, 11, 9);
+    this.miniMapTimer = 0;
+    const { toastText, toastColor, saveAfter } = job;
+    this.loadingJob = null;
+    this.loadingState = null;
+    this.floorSummary = null;
+    this.mode = 'play';
+    this.showToast(toastText, toastColor);
+    if (saveAfter) this.saveRun();
+    this.emit();
   }
 
   private buildFloorObjectives(floor: number): FloorObjective[] {
@@ -1258,22 +1897,24 @@ export class TowerEngine {
   public ascendNextFloor(): void {
     this.audio.sfxClick();
     if (this.floor >= MAX_FLOORS) {
-      this.mode = 'victory';
-      this.clearSave();
+      this.completeRunVictory();
       this.emit();
       return;
     }
     const stats = this.getStats();
     this.pl.hp = Math.min(stats.maxHp, this.pl.hp + Math.round(stats.maxHp * 0.25));
     this.pl.mana = stats.maxMana;
-    this.startFloor(this.floor + 1);
-    this.floorSummary = null;
-    this.mode = 'play';
-    this.saveRun();
-    this.emit();
+    const nextFloor = this.floor + 1;
+    this.beginFloorLoad(nextFloor, {
+      savedAtCamp: false,
+      saveAfter: true,
+      toastText: `Floor ${nextFloor} · ${FLOOR_THEMES[Math.min(FLOOR_THEMES.length - 1, nextFloor - 1)].name}`,
+      toastColor: '#d99a3e',
+    });
   }
 
   public setMode(mode: GameMode): void {
+    if (mode !== 'play') this.hoveredWorldItem = null;
     this.mode = mode;
     if (mode === 'menu') this.audio.setMood('menu');
     else if (mode === 'floorClear') this.audio.setMood('sanctuary');
@@ -1284,15 +1925,23 @@ export class TowerEngine {
   }
 
   public getStats(): ComputedStats {
-    return computePlayerStats(this.classId, this.pl.level, this.equipped, this.skillRanks, {
-      warCry: this.pl.warCryTimer,
-      smokeVeil: this.pl.smokeVeilTimer,
-    });
+    return computePlayerStats(
+      this.classId,
+      this.pl.level,
+      this.equipped,
+      this.getWeaponMastery(this.activeWeaponTreeId).ranks,
+      {
+        warCry: this.pl.warCryTimer,
+        smokeVeil: this.pl.smokeVeilTimer,
+      },
+      this.allocatedStats,
+      this.activeWeaponTreeId
+    );
   }
 
   private xpToNext(level: number): number {
-    // Patch 0.03: Steeper leveling curve so every level & skill point is earned
-    return Math.round(135 + (level - 1) * 95 + Math.pow(level - 1, 1.65) * 42);
+    // Patch 0.06: Significantly harder character leveling curve (~2.5x steeper)
+    return Math.round(290 + (level - 1) * 230 + Math.pow(level - 1, 1.85) * 95);
   }
 
   private addXp(amount: number): void {
@@ -1300,16 +1949,39 @@ export class TowerEngine {
     while (this.pl.xp >= this.xpToNext(this.pl.level)) {
       this.pl.xp -= this.xpToNext(this.pl.level);
       this.pl.level++;
-      this.pl.skillPoints++;
+      this.statPoints += 3;
       const stats = this.getStats();
       this.pl.hp = stats.maxHp;
       this.pl.mana = stats.maxMana;
       this.pl.levelUpFlash = 0.55;
       this.audio.sfxLevelUp();
       this.gamepad.rumble('levelUp');
-      this.spawnText(this.pl.x, this.pl.y - 20, `LEVEL ${this.pl.level}!`, '#f2b84b', true);
+      this.spawnText(this.pl.x, this.pl.y - 20, `LEVEL ${this.pl.level}! +3 STAT PTS`, '#f2b84b', true);
       this.spawnVfx({ kind: 'war_cry', x: this.pl.x, y: this.pl.y, angle: 0, radius: 52, color: '#f2b84b', life: 0.55, maxLife: 0.55 });
-      this.showToast(`Reached Level ${this.pl.level} · +1 Skill Point`, '#f2b84b');
+      this.showToast(`Reached Level ${this.pl.level} · +3 Stat Points (Spend in Stats / K)`, '#f2b84b');
+    }
+  }
+
+  private addWeaponMasteryXp(amount: number, treeId: WeaponTreeId = this.activeWeaponTreeId): void {
+    if (amount <= 0) return;
+    const m = this.getWeaponMastery(treeId);
+    m.xp += amount;
+    let leveled = false;
+    while (m.xp >= weaponMasteryXpToNext(m.level)) {
+      m.xp -= weaponMasteryXpToNext(m.level);
+      m.level++;
+      m.points++;
+      leveled = true;
+    }
+    if (treeId === this.activeWeaponTreeId) {
+      this.pl.skillPoints = m.points;
+    }
+    if (leveled) {
+      const def = WEAPON_TREES[treeId];
+      this.audio.sfxLevelUp();
+      this.spawnText(this.pl.x, this.pl.y - 30, `${def.shortName.toUpperCase()} LV ${m.level}! +1 MP`, def.color, true);
+      this.spawnRing(this.pl.x, this.pl.y, 44, def.color, 0.45);
+      this.showToast(`${def.shortName} Mastery Lv ${m.level} · +1 Mastery Point`, def.color);
     }
   }
 
@@ -1318,8 +1990,7 @@ export class TowerEngine {
     this.audio.unlock();
     this.audio.sfxLevelUp();
     if (this.floor >= MAX_FLOORS) {
-      this.mode = 'victory';
-      this.clearSave();
+      this.completeRunVictory();
       this.showToast('DEV: Floor 10 skipped · Victory!', '#5ec97e');
       this.emit();
       return;
@@ -1328,12 +1999,12 @@ export class TowerEngine {
     const stats = this.getStats();
     this.pl.hp = stats.maxHp;
     this.pl.mana = stats.maxMana;
-    this.startFloor(nextFloor);
-    this.floorSummary = null;
-    this.mode = 'play';
-    this.showToast(`DEV: Skipped to Floor ${nextFloor}`, '#72d4ff');
-    this.saveRun();
-    this.emit();
+    this.beginFloorLoad(nextFloor, {
+      savedAtCamp: false,
+      saveAfter: true,
+      toastText: `DEV: Skipped to Floor ${nextFloor}`,
+      toastColor: '#72d4ff',
+    });
   }
 
   public devToggleGodMode(): void {
@@ -1351,7 +2022,11 @@ export class TowerEngine {
   public devLevelUp(): void {
     this.audio.unlock();
     this.pl.level++;
-    this.pl.skillPoints++;
+    this.statPoints += 3;
+    const m = this.getWeaponMastery(this.activeWeaponTreeId);
+    m.level++;
+    m.points++;
+    this.pl.skillPoints = m.points;
     this.pl.xp = 0;
     const stats = this.getStats();
     this.pl.hp = stats.maxHp;
@@ -1360,7 +2035,7 @@ export class TowerEngine {
     this.audio.sfxLevelUp();
     this.spawnText(this.pl.x, this.pl.y - 20, `LEVEL ${this.pl.level}!`, '#f2b84b', true);
     this.spawnVfx({ kind: 'war_cry', x: this.pl.x, y: this.pl.y, angle: 0, radius: 52, color: '#f2b84b', life: 0.55, maxLife: 0.55 });
-    this.showToast(`DEV: Leveled up to Lv ${this.pl.level} (+1 SP)`, '#f2b84b');
+    this.showToast(`DEV: Lv ${this.pl.level} (+3 Stat Pts, +1 ${WEAPON_TREES[this.activeWeaponTreeId].shortName} MP)`, '#f2b84b');
     this.saveRun();
     this.emit();
   }
@@ -1402,6 +2077,10 @@ export class TowerEngine {
     this.CT.x = cx - this.vw() / 2;
     this.CT.y = cy - this.vh() / 2;
     this.camClamp();
+    if (this.hoveredWorldItem) {
+      this.hoveredWorldItem = null;
+      this.emit();
+    }
   }
 
   private handleMouseDown(e: MouseEvent): void {
@@ -1451,6 +2130,23 @@ export class TowerEngine {
       }
       return true;
     }
+    for (const cf of this.dungeon.campfires) {
+      if (Math.hypot(wx - cf.x, wy - cf.y) < 18) {
+        if (Math.hypot(this.pl.x - cf.x, this.pl.y - cf.y) < 42) {
+          this.restAtCampfire(cf);
+          return true;
+        }
+        this.pl.targetCampfireId = cf.id;
+        this.pl.targetNpcId = null;
+        this.pl.targetBrazierId = null;
+        this.pl.targetLeverId = null;
+        this.pl.targetChestId = null;
+        this.pl.targetEnemyId = null;
+        this.pl.path = findPath(this.dungeon, this.pl.x, this.pl.y, cf.x, cf.y);
+        this.pl.moveMarker = { x: cf.x, y: cf.y, timer: 0.45, color: '#ffbd59' };
+        return true;
+      }
+    }
     for (const npc of this.dungeon.npcs) {
       if (Math.hypot(wx - npc.x, wy - npc.y) < 18) {
         if (Math.hypot(this.pl.x - npc.x, this.pl.y - npc.y) < 42) {
@@ -1458,6 +2154,7 @@ export class TowerEngine {
           return true;
         }
         this.pl.targetNpcId = npc.id;
+        this.pl.targetCampfireId = null;
         this.pl.targetBrazierId = null;
         this.pl.targetLeverId = null;
         this.pl.targetChestId = null;
@@ -1474,6 +2171,7 @@ export class TowerEngine {
           return true;
         }
         this.pl.targetBrazierId = br.id;
+        this.pl.targetCampfireId = null;
         this.pl.targetNpcId = null;
         this.pl.targetLeverId = null;
         this.pl.targetChestId = null;
@@ -1486,6 +2184,7 @@ export class TowerEngine {
     for (const lv of this.dungeon.levers) {
       if (!lv.pulled && Math.hypot(wx - lv.x, wy - lv.y) < 18) {
         this.pl.targetLeverId = lv.id;
+        this.pl.targetCampfireId = null;
         this.pl.targetBrazierId = null;
         this.pl.targetNpcId = null;
         this.pl.targetChestId = null;
@@ -1498,6 +2197,7 @@ export class TowerEngine {
     for (const c of this.dungeon.chests) {
       if (!c.opened && Math.hypot(wx - c.x, wy - c.y) < 16) {
         this.pl.targetChestId = c.id;
+        this.pl.targetCampfireId = null;
         this.pl.targetBrazierId = null;
         this.pl.targetNpcId = null;
         this.pl.targetLeverId = null;
@@ -1510,6 +2210,7 @@ export class TowerEngine {
     for (const l of this.loot) {
       if (Math.hypot(wx - l.x, wy - l.y) < 14) {
         this.pl.targetLootId = l.id;
+        this.pl.targetCampfireId = null;
         this.pl.targetEnemyId = null;
         this.pl.path = findPath(this.dungeon, this.pl.x, this.pl.y, l.x, l.y);
         this.pl.moveMarker = { x: l.x, y: l.y, timer: 0.4, color: '#5ec97e' };
@@ -1536,6 +2237,7 @@ export class TowerEngine {
       this.pl.targetLeverId = null;
       this.pl.targetBrazierId = null;
       this.pl.targetNpcId = null;
+      this.pl.targetCampfireId = null;
       this.pl.targetLootId = null;
       this.pl.path = [];
       this.pl.moveMarker = { x: clickedEnemy.x, y: clickedEnemy.y, timer: 0.45, color: '#e04f4f' };
@@ -1571,6 +2273,7 @@ export class TowerEngine {
       this.pl.targetLeverId = null;
       this.pl.targetBrazierId = null;
       this.pl.targetNpcId = null;
+      this.pl.targetCampfireId = null;
       this.pl.targetLootId = null;
       const last = path[path.length - 1];
       this.pl.moveMarker = { x: last.x, y: last.y, timer: 0.48, color: '#d99a3e' };
@@ -1582,6 +2285,13 @@ export class TowerEngine {
     const k = key.toLowerCase();
     const B = this.settings.bindings;
     if (this.mode !== 'play') return;
+
+    if (k === 'e') {
+      if (this.tryGamepadInteract()) {
+        this.audio.sfxClick();
+        return;
+      }
+    }
 
     if (k === B.centerCam || k === ' ') {
       this.camCenter(0);
@@ -1632,11 +2342,10 @@ export class TowerEngine {
       this.warnAction('Empty slot — unlock & drag a skill in Skill Tree (K).', '#e8c47a');
       return;
     }
-    const cls = CLASSES[this.classId];
-    const ab = cls.abilities.find((a) => a.id === abId);
+    const ab = getAbilityDef(abId);
     if (!ab) return;
     if (!this.unlockedAbilities.includes(ab.id)) {
-      this.warnAction(`${ab.name} is locked — unlock it in Skill Tree (K).`);
+      this.warnAction(`${ab.name} is locked — unlock it in Weapon Mastery (K).`);
       return;
     }
     if (this.abilityCooldowns[index] > 0) {
@@ -1951,90 +2660,522 @@ export class TowerEngine {
         this.spawnText(this.pl.x, this.pl.y - 18, `+${drained} HP`, '#c48aff');
       }
     }
+    // --- NEW WEAPON-SPECIFIC SIGNATURE SKILLS (Patch 0.06) ---
+    else if (ab.id === 'cleaving_arc') {
+      this.spawnVfx({ kind: 'sword_slash', x: this.pl.x, y: this.pl.y, angle: ang, radius: 56, color: '#ff9452', life: 0.3, maxLife: 0.3 });
+      this.shake(0.16, 2.8);
+      for (const en of [...this.enemies]) {
+        const dx = en.x - this.pl.x;
+        const dy = en.y - this.pl.y;
+        const d = Math.hypot(dx, dy);
+        if (d <= 62 + en.size * 0.5) {
+          const dot = (dx * Math.cos(ang) + dy * Math.sin(ang)) / Math.max(1, d);
+          if (dot > -0.25 || d < 22) {
+            this.damageEnemy(en, stats.damage * 1.85 * dmgMult);
+            if (!en.isBoss && this.dungeon) {
+              const kx = en.x + Math.cos(ang) * 14;
+              const ky = en.y + Math.sin(ang) * 14;
+              if (isWorldWalkable(this.dungeon, kx, ky)) { en.x = kx; en.y = ky; }
+            }
+          }
+        }
+      }
+    } else if (ab.id === 'execution_swing') {
+      const tx = this.pl.x + Math.cos(ang) * 28;
+      const ty = this.pl.y + Math.sin(ang) * 28;
+      this.spawnVfx({ kind: 'execute_x', x: tx, y: ty, angle: ang, radius: 42, color: '#ff5c5c', life: 0.36, maxLife: 0.36 });
+      this.shake(0.24, 4.2);
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - tx, en.y - ty) <= 48 + en.size * 0.5) {
+          const low = en.hp / en.maxHp <= 0.45;
+          this.damageEnemy(en, stats.damage * (low ? 3.4 : 2.6) * dmgMult, low);
+        }
+      }
+    } else if (ab.id === 'blade_rend') {
+      this.spawnVfx({ kind: 'dagger_cross', x: this.pl.x + Math.cos(ang) * 22, y: this.pl.y + Math.sin(ang) * 22, angle: ang, radius: 32, color: '#f5b867', life: 0.24, maxLife: 0.24 });
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - (this.pl.x + Math.cos(ang) * 22), en.y - (this.pl.y + Math.sin(ang) * 22)) <= 36 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 1.55 * dmgMult);
+          en.burnTimer = Math.max(en.burnTimer, 2.8);
+          this.spawnText(en.x, en.y - 16, 'BLEED', '#ff6e7a');
+        }
+      }
+    } else if (ab.id === 'blade_riposte') {
+      const heal = Math.round(stats.maxHp * 0.1);
+      this.pl.hp = Math.min(stats.maxHp, this.pl.hp + heal);
+      this.pl.healFlash = 0.28;
+      this.spawnVfx({ kind: 'shield_bash', x: this.pl.x, y: this.pl.y, angle: ang, radius: 42, color: '#e6d68a', life: 0.3, maxLife: 0.3 });
+      this.spawnRing(this.pl.x, this.pl.y, 44, '#e6d68a', 0.3);
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 50 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 1.55 * dmgMult);
+        }
+      }
+      this.spawnText(this.pl.x, this.pl.y - 18, `RIPOSTE +${heal}`, '#e6d68a');
+    } else if (ab.id === 'tempest_slash') {
+      this.spawnVfx({ kind: 'whirlwind', x: this.pl.x, y: this.pl.y, angle: ang, radius: 60, color: '#ffcf70', life: 0.38, maxLife: 0.38 });
+      this.shake(0.18, 3.0);
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 66 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 2.2 * dmgMult, Math.random() < 0.65);
+        }
+      }
+    } else if (ab.id === 'impale_lunge') {
+      this.spawnVfx({ kind: 'spear_thrust', x: this.pl.x, y: this.pl.y, angle: ang, radius: 62, color: '#7cc8ff', life: 0.28, maxLife: 0.28 });
+      for (const en of [...this.enemies]) {
+        const dx = en.x - this.pl.x;
+        const dy = en.y - this.pl.y;
+        const proj = dx * Math.cos(ang) + dy * Math.sin(ang);
+        const perp = Math.abs(-dx * Math.sin(ang) + dy * Math.cos(ang));
+        if (proj >= -4 && proj <= 76 + en.size * 0.5 && perp <= 18 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 1.7 * dmgMult);
+        }
+      }
+    } else if (ab.id === 'halberd_sweep') {
+      this.spawnVfx({ kind: 'whirlwind', x: this.pl.x, y: this.pl.y, angle: ang, radius: 64, color: '#ffd98a', life: 0.34, maxLife: 0.34 });
+      this.shake(0.18, 3.2);
+      for (const en of [...this.enemies]) {
+        const d = Math.hypot(en.x - this.pl.x, en.y - this.pl.y);
+        if (d <= 70 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 2.05 * dmgMult);
+          if (!en.isBoss && this.dungeon) {
+            const ka = Math.atan2(en.y - this.pl.y, en.x - this.pl.x);
+            const kx = en.x + Math.cos(ka) * 18;
+            const ky = en.y + Math.sin(ka) * 18;
+            if (isWorldWalkable(this.dungeon, kx, ky)) { en.x = kx; en.y = ky; }
+          }
+        }
+      }
+    } else if (ab.id === 'vault_thrust') {
+      const dist = Math.min(110, Math.max(40, Math.hypot(aimX - this.pl.x, aimY - this.pl.y)));
+      for (let d = dist; d >= 16; d -= 8) {
+        const nx = this.pl.x + Math.cos(ang) * d;
+        const ny = this.pl.y + Math.sin(ang) * d;
+        if (this.dungeon && isWorldWalkable(this.dungeon, nx, ny)) {
+          this.pl.x = nx;
+          this.pl.y = ny;
+          break;
+        }
+      }
+      this.pl.path = [];
+      this.spawnVfx({ kind: 'earthsplitter', x: this.pl.x, y: this.pl.y, angle: ang, radius: 54, color: '#8ae0ff', life: 0.42, maxLife: 0.42 });
+      this.shake(0.2, 3.4);
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 58 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 2.15 * dmgMult);
+        }
+      }
+    } else if (ab.id === 'phalanx_ring') {
+      this.spawnRing(this.pl.x, this.pl.y, 70, '#a8dcff', 0.44);
+      this.spawnVfx({ kind: 'whirlwind', x: this.pl.x, y: this.pl.y, angle: ang, radius: 66, color: '#a8dcff', life: 0.42, maxLife: 0.42 });
+      this.shake(0.22, 3.6);
+      for (const en of [...this.enemies]) {
+        const d = Math.hypot(en.x - this.pl.x, en.y - this.pl.y);
+        if (d <= 72 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 1.85 * dmgMult);
+          en.stunTimer = Math.max(en.stunTimer, 1.3);
+          if (!en.isBoss && this.dungeon) {
+            const ka = Math.atan2(en.y - this.pl.y, en.x - this.pl.x);
+            const kx = en.x + Math.cos(ka) * 26;
+            const ky = en.y + Math.sin(ka) * 26;
+            if (isWorldWalkable(this.dungeon, kx, ky)) { en.x = kx; en.y = ky; }
+          }
+        }
+      }
+    } else if (ab.id === 'crushing_blow') {
+      const tx = this.pl.x + Math.cos(ang) * 24;
+      const ty = this.pl.y + Math.sin(ang) * 24;
+      this.spawnVfx({ kind: 'mace_slam', x: tx, y: ty, angle: ang, radius: 42, color: '#f2a452', life: 0.32, maxLife: 0.32 });
+      this.shake(0.18, 3.2);
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - tx, en.y - ty) <= 44 + en.size * 0.5) {
+          this.damageEnemy(en, (stats.damage * 1.8 + en.armor * 0.5) * dmgMult);
+          if (!en.isBoss) en.stunTimer = Math.max(en.stunTimer, 0.9);
+        }
+      }
+    } else if (ab.id === 'concussive_slam') {
+      this.spawnVfx({ kind: 'earthsplitter', x: this.pl.x, y: this.pl.y, angle: 0, radius: 64, color: '#e3b859', life: 0.48, maxLife: 0.48 });
+      this.shake(0.26, 4.2);
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 68 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 2.0 * dmgMult);
+          en.stunTimer = Math.max(en.stunTimer, 2.1);
+          this.spawnText(en.x, en.y - 16, 'STUN', '#f2d479');
+        }
+      }
+    } else if (ab.id === 'aether_spark') {
+      for (let i = -1; i <= 1; i++) {
+        const a = ang + i * 0.16;
+        this.projectiles.push({
+          id: eid('pr'),
+          fromPlayer: true,
+          x: this.pl.x,
+          y: this.pl.y,
+          vx: Math.cos(a) * 310,
+          vy: Math.sin(a) * 310,
+          radius: 4.5,
+          damage: stats.spellPower * 1.05 * dmgMult,
+          color: '#ffe066',
+          life: 0.78,
+          maxLife: 0.78,
+          kind: 'bolt',
+        });
+      }
+    } else if (ab.id === 'piercing_shot') {
+      this.audio.sfxBowShot();
+      this.projectiles.push({
+        id: eid('pr'),
+        fromPlayer: true,
+        x: this.pl.x,
+        y: this.pl.y,
+        vx: Math.cos(ang) * 340,
+        vy: Math.sin(ang) * 340,
+        radius: 5,
+        damage: stats.damage * 1.95 * dmgMult,
+        color: '#f2d38a',
+        life: 0.95,
+        maxLife: 0.95,
+        aoe: 20,
+        kind: 'arrow',
+      });
+    } else if (ab.id === 'volley_fan') {
+      this.audio.sfxBowShot();
+      for (let i = -2; i <= 2; i++) {
+        const a = ang + i * 0.13;
+        this.projectiles.push({
+          id: eid('pr'),
+          fromPlayer: true,
+          x: this.pl.x,
+          y: this.pl.y,
+          vx: Math.cos(a) * 285,
+          vy: Math.sin(a) * 285,
+          radius: 4,
+          damage: stats.damage * 1.05 * dmgMult,
+          color: '#a4e386',
+          life: 0.76,
+          maxLife: 0.76,
+          kind: 'arrow',
+        });
+      }
+    } else if (ab.id === 'frost_arrow') {
+      this.audio.sfxBowShot();
+      this.projectiles.push({
+        id: eid('pr'),
+        fromPlayer: true,
+        x: this.pl.x,
+        y: this.pl.y,
+        vx: Math.cos(ang) * 300,
+        vy: Math.sin(ang) * 300,
+        radius: 5,
+        damage: stats.damage * 1.65 * dmgMult,
+        color: '#78e0ff',
+        life: 0.9,
+        maxLife: 0.9,
+        aoe: 48,
+        status: 'slow',
+        kind: 'frost',
+      });
+    } else if (ab.id === 'rain_of_arrows') {
+      const dist = Math.min(185, Math.hypot(aimX - this.pl.x, aimY - this.pl.y));
+      const tx = clamp(this.pl.x + Math.cos(ang) * dist, 16, WORLD_W - 16);
+      const ty = clamp(this.pl.y + Math.sin(ang) * dist, 16, WORLD_H - 16);
+      this.spawnRing(tx, ty, 72, '#ffd978', 0.65);
+      this.audio.sfxBowShot();
+      window.setTimeout(() => {
+        if (this.mode !== 'play') return;
+        this.spawnBurst(tx, ty, '#ffd978', 22);
+        this.shake(0.22, 3.6);
+        for (const en of [...this.enemies]) {
+          if (Math.hypot(en.x - tx, en.y - ty) <= 76 + en.size * 0.5) {
+            this.damageEnemy(en, stats.damage * 2.55 * dmgMult);
+          }
+        }
+      }, 320);
+    } else if (ab.id === 'heavy_bolt') {
+      this.audio.sfxBowShot();
+      this.projectiles.push({
+        id: eid('pr'),
+        fromPlayer: true,
+        x: this.pl.x,
+        y: this.pl.y,
+        vx: Math.cos(ang) * 355,
+        vy: Math.sin(ang) * 355,
+        radius: 5.5,
+        damage: stats.damage * 2.2 * dmgMult,
+        color: '#f2b866',
+        life: 0.95,
+        maxLife: 0.95,
+        kind: 'arrow',
+      });
+    } else if (ab.id === 'shrapnel_blast') {
+      this.audio.sfxBowShot();
+      for (let i = -3; i <= 3; i++) {
+        const a = ang + i * 0.095;
+        this.projectiles.push({
+          id: eid('pr'),
+          fromPlayer: true,
+          x: this.pl.x,
+          y: this.pl.y,
+          vx: Math.cos(a) * 290,
+          vy: Math.sin(a) * 290,
+          radius: 3.5,
+          damage: stats.damage * 0.78 * dmgMult,
+          color: '#ff9652',
+          life: 0.42,
+          maxLife: 0.42,
+          kind: 'arrow',
+        });
+      }
+    } else if (ab.id === 'siege_bolt') {
+      this.audio.sfxBowShot();
+      this.projectiles.push({
+        id: eid('pr'),
+        fromPlayer: true,
+        x: this.pl.x,
+        y: this.pl.y,
+        vx: Math.cos(ang) * 290,
+        vy: Math.sin(ang) * 290,
+        radius: 6,
+        damage: stats.damage * 2.85 * dmgMult,
+        color: '#ff7842',
+        life: 0.95,
+        maxLife: 0.95,
+        aoe: 56,
+        status: 'burn',
+        kind: 'fireball',
+      });
+    } else if (ab.id === 'bastion_slam') {
+      const tx = this.pl.x + Math.cos(ang) * 24;
+      const ty = this.pl.y + Math.sin(ang) * 24;
+      this.spawnVfx({ kind: 'shield_bash', x: this.pl.x, y: this.pl.y, angle: ang, radius: 52, color: '#f2d479', life: 0.38, maxLife: 0.38 });
+      this.shake(0.24, 4.0);
+      const baseDmg = (stats.damage * 1.9 + stats.armor * 2.2) * dmgMult;
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - tx, en.y - ty) <= 58 + en.size * 0.5) {
+          this.damageEnemy(en, baseDmg);
+          en.stunTimer = Math.max(en.stunTimer, 2.0);
+        }
+      }
+    } else if (ab.id === 'fortress_pulse') {
+      const heal = Math.round(stats.maxHp * 0.18);
+      this.pl.hp = Math.min(stats.maxHp, this.pl.hp + heal);
+      this.pl.healFlash = 0.35;
+      this.spawnRing(this.pl.x, this.pl.y, 76, '#a8c8ff', 0.48);
+      this.shake(0.2, 3.2);
+      const baseDmg = (stats.damage * 1.4 + stats.armor * 2.0) * dmgMult;
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 78 + en.size * 0.5) {
+          this.damageEnemy(en, baseDmg);
+          en.stunTimer = Math.max(en.stunTimer, 1.0);
+        }
+      }
+      this.spawnText(this.pl.x, this.pl.y - 18, `FORTRESS +${heal}`, '#a8c8ff', true);
+    } else if (ab.id === 'iron_palm') {
+      const tx = this.pl.x + Math.cos(ang) * 20;
+      const ty = this.pl.y + Math.sin(ang) * 20;
+      this.audio.sfxPunch(0, 0);
+      this.spawnVfx({ kind: 'fist_punch', x: tx, y: ty, angle: ang, radius: 28, color: '#ffd994', life: 0.24, maxLife: 0.24 });
+      this.spawnVfx({ kind: 'impact_star', x: tx, y: ty, angle: ang, radius: 18, color: '#ffe5a8', life: 0.2, maxLife: 0.2 });
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - tx, en.y - ty) <= 34 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 1.75 * dmgMult);
+          if (!en.isBoss && this.dungeon) {
+            const kx = en.x + Math.cos(ang) * 20;
+            const ky = en.y + Math.sin(ang) * 20;
+            if (isWorldWalkable(this.dungeon, kx, ky)) { en.x = kx; en.y = ky; }
+          }
+        }
+      }
+    } else if (ab.id === 'rapid_flurry') {
+      this.audio.sfxPunch(0, 0);
+      this.spawnVfx({ kind: 'whirlwind', x: this.pl.x, y: this.pl.y, angle: ang, radius: 46, color: '#ffbe70', life: 0.34, maxLife: 0.34 });
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 52 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 1.95 * dmgMult);
+        }
+      }
+    } else if (ab.id === 'chi_dash') {
+      this.pl.dashTimer = 0.2;
+      this.pl.dashVx = Math.cos(ang) * 510;
+      this.pl.dashVy = Math.sin(ang) * 510;
+      this.pl.dashHitIds.clear();
+      this.pl.dashDmg = stats.damage * 1.8 * dmgMult;
+      this.pl.afterimageTimer = 0;
+      this.pl.path = [];
+      this.spawnBurst(this.pl.x, this.pl.y, '#7ee6d6', 12);
+    } else if (ab.id === 'ground_stomp') {
+      this.spawnVfx({ kind: 'earthsplitter', x: this.pl.x, y: this.pl.y, angle: 0, radius: 62, color: '#f2a452', life: 0.45, maxLife: 0.45 });
+      this.shake(0.24, 4.0);
+      for (const en of [...this.enemies]) {
+        if (Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= 66 + en.size * 0.5) {
+          this.damageEnemy(en, stats.damage * 2.1 * dmgMult);
+          en.stunTimer = Math.max(en.stunTimer, 1.5);
+        }
+      }
+    }
 
     this.emit();
+  }
+
+  private getEffectiveAttackRange(): { range: number; isRanged: boolean } {
+    const mode = getEffectiveCombatMode(this.classId, this.equipped);
+    const weapon = this.equipped.weapon;
+    const bonus = weapon?.attackRangeBonus ?? 0;
+    if (mode === 'ranged') {
+      const base = weapon?.weaponType === 'bow' || weapon?.weaponType === 'crossbow' ? 172 : 158;
+      return { range: base + bonus, isRanged: true };
+    }
+    if (mode === 'unarmed') {
+      return { range: 26, isRanged: false };
+    }
+    if (mode === 'shield_bash') {
+      return { range: 34 + bonus, isRanged: false };
+    }
+    return { range: 34 + bonus, isRanged: false };
   }
 
   private performBasicAttack(en: Enemy): void {
     const cls = CLASSES[this.classId];
     const stats = this.getStats();
     const weapon = this.equipped.weapon;
+    const mode = getEffectiveCombatMode(this.classId, this.equipped);
     const sock = getWeaponSocketModifiers(weapon);
     const elemCol = sock.element ? ELEMENT_META[sock.element].color : null;
     const dual = isDualWielding(this.equipped);
-    const shieldBash = isShieldBashActive(this.equipped);
     this.pl.attackTimer = 1 / stats.attackSpeed;
     this.pl.facing = en.x >= this.pl.x ? 1 : -1;
 
     const ang = Math.atan2(en.y - this.pl.y, en.x - this.pl.x);
-    this.pl.attackLunge = 0.14;
+    this.pl.attackLunge = mode === 'ranged' ? 0.08 : 0.14;
     this.pl.lungeAngle = ang;
-    this.pl.attackAnimTimer = 0.26;
-    this.pl.attackAnimDur = 0.26;
+    this.pl.attackAnimTimer = mode === 'unarmed' ? 0.18 : 0.26;
+    this.pl.attackAnimDur = mode === 'unarmed' ? 0.18 : 0.26;
 
-    if (cls.isRanged && !shieldBash) {
-      this.audio.sfxCast();
-      const projCol = elemCol ?? cls.projectileColor;
+    if (mode === 'ranged' && weapon) {
+      const isBow = weapon.weaponType === 'bow' || weapon.weaponType === 'crossbow';
+      if (isBow) {
+        this.audio.sfxBowShot();
+        const projCol = elemCol ?? '#f2d38a';
+        const spd = weapon.weaponType === 'crossbow' ? 295 : 270;
+        const dmg = stats.damage * (weapon.weaponType === 'crossbow' ? 1.12 : 0.98);
+        this.spawnVfx({
+          kind: 'muzzle_flash',
+          x: this.pl.x + Math.cos(ang) * 8,
+          y: this.pl.y + Math.sin(ang) * 8,
+          angle: ang,
+          radius: 8,
+          color: projCol,
+          life: 0.12,
+          maxLife: 0.12,
+        });
+        this.projectiles.push({
+          id: eid('pr'),
+          fromPlayer: true,
+          x: this.pl.x,
+          y: this.pl.y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          radius: 4,
+          damage: dmg,
+          color: projCol,
+          life: 0.78,
+          maxLife: 0.78,
+          kind: 'arrow',
+        });
+      } else {
+        this.audio.sfxCast();
+        const projCol = elemCol ?? cls.projectileColor;
+        const dmg = Math.max(stats.spellPower * 0.92 + stats.damage * 0.35, stats.damage * 0.92);
+        this.spawnVfx({
+          kind: 'muzzle_flash',
+          x: this.pl.x + Math.cos(ang) * 8,
+          y: this.pl.y + Math.sin(ang) * 8,
+          angle: ang,
+          radius: 10,
+          color: projCol,
+          life: 0.16,
+          maxLife: 0.16,
+        });
+        this.projectiles.push({
+          id: eid('pr'),
+          fromPlayer: true,
+          x: this.pl.x,
+          y: this.pl.y,
+          vx: Math.cos(ang) * 265,
+          vy: Math.sin(ang) * 265,
+          radius: 4,
+          damage: dmg,
+          color: projCol,
+          life: 0.74,
+          maxLife: 0.74,
+          kind: sock.element === 'fire' ? 'fireball' : sock.element === 'frost' ? 'frost' : 'bolt',
+        });
+      }
+    } else if (mode === 'unarmed') {
+      // Bare-knuckle Fists Brawl!
+      this.pl.attackTimer = 1 / (stats.attackSpeed * 1.12);
+      this.audio.sfxPunch(0, 0);
       this.spawnVfx({
-        kind: 'muzzle_flash',
+        kind: 'fist_punch',
         x: this.pl.x + Math.cos(ang) * 8,
         y: this.pl.y + Math.sin(ang) * 8,
         angle: ang,
-        radius: 10,
-        color: projCol,
-        life: 0.16,
-        maxLife: 0.16,
+        radius: 18,
+        color: '#ffd994',
+        life: 0.18,
+        maxLife: 0.18,
       });
-      this.projectiles.push({
-        id: eid('pr'),
-        fromPlayer: true,
-        x: this.pl.x,
-        y: this.pl.y,
-        vx: Math.cos(ang) * 270,
-        vy: Math.sin(ang) * 270,
-        radius: 4,
-        damage: stats.spellPower * 0.9 + stats.damage * 0.35,
-        color: projCol,
-        life: 0.72,
-        maxLife: 0.72,
-        kind: sock.element === 'fire' ? 'fireball' : sock.element === 'frost' ? 'frost' : 'bolt',
-      });
-    } else if (shieldBash) {
-      // Light shield equipped in main hand only => Shield Bash offensive strike!
+      this.damageEnemy(en, stats.damage);
+      const kbX = en.x + Math.cos(ang) * 6;
+      const kbY = en.y + Math.sin(ang) * 6;
+      if (this.dungeon && isWorldWalkable(this.dungeon, kbX, kbY) && !en.isBoss) {
+        en.x = kbX;
+        en.y = kbY;
+      }
+    } else if (mode === 'shield_bash') {
+      // Light or Heavy Shield equipped in main hand => Shield Bash offensive strike!
+      const isHeavy = isHeavyShield(weapon);
       this.audio.sfxAttack(0, 0, 'sword');
       this.spawnVfx({
         kind: 'shield_bash',
         x: this.pl.x + Math.cos(ang) * 6,
         y: this.pl.y + Math.sin(ang) * 6,
         angle: ang,
-        radius: 24,
-        color: elemCol ?? '#f2c86b',
-        life: 0.24,
-        maxLife: 0.24,
+        radius: isHeavy ? 30 : 24,
+        color: elemCol ?? (isHeavy ? '#ffd480' : '#f2c86b'),
+        life: isHeavy ? 0.28 : 0.24,
+        maxLife: isHeavy ? 0.28 : 0.24,
       });
       this.spawnVfx({
         kind: 'impact_star',
         x: en.x,
         y: en.y - 4,
         angle: ang,
-        radius: 11,
+        radius: isHeavy ? 14 : 11,
         color: elemCol ?? '#ffe28f',
         life: 0.16,
         maxLife: 0.16,
       });
-      this.damageEnemy(en, stats.damage * 1.05);
-      // Knockback + bonus stun chance
-      const kbX = en.x + Math.cos(ang) * 14;
-      const kbY = en.y + Math.sin(ang) * 14;
+      this.damageEnemy(en, stats.damage * (isHeavy ? 1.15 : 1.05));
+      if (isHeavy) {
+        for (const other of [...this.enemies]) {
+          if (other.id !== en.id && Math.hypot(other.x - en.x, other.y - en.y) < 34) {
+            this.damageEnemy(other, stats.damage * 0.55);
+          }
+        }
+      }
+      const pushDist = isHeavy ? 18 : 14;
+      const kbX = en.x + Math.cos(ang) * pushDist;
+      const kbY = en.y + Math.sin(ang) * pushDist;
       if (this.dungeon && isWorldWalkable(this.dungeon, kbX, kbY) && !en.isBoss) {
         en.x = kbX;
         en.y = kbY;
       }
-      if (Math.random() < (weapon?.stunChance ?? 0.26) && !en.isBoss) {
-        en.stunTimer = Math.max(en.stunTimer, 0.9);
-        this.spawnText(en.x, en.y - 22, 'BASH STUN!', '#f2c86b');
+      if (Math.random() < (weapon?.stunChance ?? (isHeavy ? 0.32 : 0.26)) && !en.isBoss) {
+        en.stunTimer = Math.max(en.stunTimer, isHeavy ? 1.05 : 0.9);
+        this.spawnText(en.x, en.y - 22, isHeavy ? 'HEAVY BASH STUN!' : 'BASH STUN!', '#f2c86b');
       }
-    } else if (this.classId === 'rogue' || weapon?.weaponType === 'dagger' || weapon?.weaponType === 'sabre') {
+    } else if (weapon?.weaponType === 'dagger' || weapon?.weaponType === 'sabre' || (this.classId === 'rogue' && !isRangedWeapon(weapon) && weapon?.weaponType !== 'mace' && weapon?.weaponType !== 'spear' && weapon?.weaponType !== 'halberd' && weapon?.weaponType !== 'zweihander')) {
       this.audio.sfxAttack(0, 0, 'dagger');
       this.spawnVfx({
         kind: 'dagger_cross',
@@ -2185,6 +3326,9 @@ export class TowerEngine {
     en.lastSeenX = this.pl.x;
     en.lastSeenY = this.pl.y;
 
+    // Weapon Mastery XP from landing strikes with your equipped weapon (Patch 0.06)
+    this.addWeaponMasteryXp(isCrit ? 4 : 2);
+
     // Weapon trait procs: stun (mace / zweihander / light shield) & bleed (sabre / falchion / dagger)
     if (weapon?.stunChance && Math.random() < weapon.stunChance && !en.isBoss && en.stunTimer <= 0) {
       en.stunTimer = Math.max(en.stunTimer, 0.72);
@@ -2262,7 +3406,11 @@ export class TowerEngine {
 
     this.floorKills++;
     this.totalKills++;
-    if (!en.isMimic && en.xp > 0) this.addXp(en.xp);
+    if (!en.isMimic && en.xp > 0) {
+      this.addXp(en.xp);
+      const mBonus = en.isBoss ? 80 : en.isMiniBoss ? 50 : 12 + this.floor * 3;
+      this.addWeaponMasteryXp(mBonus);
+    }
     this.updateQuestProgress('kill_enemies', 1);
     if (en.isMiniBoss) this.updateQuestProgress('kill_miniboss', 1);
     if (en.isBoss) this.updateQuestProgress('kill_boss', 1);
@@ -2271,6 +3419,10 @@ export class TowerEngine {
     this.updateFloorObjectives('kill_any', 1);
     this.updateFloorObjectives('kill_type', 1, en.templateId);
     if (en.isBoss || en.isMiniBoss) this.updateFloorObjectives('kill_boss', 1);
+    // Defeating Heilbrynn the Damned immediately completes the demo run
+    if (en.isBoss && this.floor === BOSS_FLOOR && this.mode !== 'victory') {
+      this.openFloorClearSummary();
+    }
 
     const relX = en.x - this.pl.x;
     const dist = Math.hypot(relX, en.y - this.pl.y);
@@ -2416,7 +3568,9 @@ export class TowerEngine {
 
   public openFloorClearSummary(): void {
     const sp = this.floor === MINIBOSS_FLOOR || this.floor === BOSS_FLOOR ? 2 : 1;
-    this.pl.skillPoints += sp;
+    const m = this.getWeaponMastery(this.activeWeaponTreeId);
+    m.points += sp;
+    this.pl.skillPoints = m.points;
     this.floorSummary = {
       floor: this.floor,
       kills: this.floorKills,
@@ -2427,8 +3581,7 @@ export class TowerEngine {
       wasBoss: this.floor === BOSS_FLOOR || this.floor === MINIBOSS_FLOOR,
     };
     if (this.floor === BOSS_FLOOR) {
-      this.mode = 'victory';
-      this.clearSave();
+      this.completeRunVictory();
     } else {
       this.mode = 'floorClear';
       this.audio.setMood('sanctuary');
@@ -2460,12 +3613,31 @@ export class TowerEngine {
     if (idx === -1) return;
     const item = this.inventory[idx];
 
-    // Allow light shields in EITHER main 'weapon' slot (offensive bash!) or 'offhand'
+    // Heavy Shields & Light Shields can go into EITHER main 'weapon' slot (offensive bash!) or 'offhand'.
+    // Swords can also go in either hand for Dual Wielding.
     let targetSlot: EquipSlot = item.slot;
-    if (item.isLightShield && (preferredSlot === 'weapon' || preferredSlot === 'offhand')) {
+    if ((isHeavyShield(item) || item.isLightShield) && (preferredSlot === 'weapon' || preferredSlot === 'offhand')) {
       targetSlot = preferredSlot;
     } else if (item.isSword && (preferredSlot === 'weapon' || preferredSlot === 'offhand')) {
       targetSlot = preferredSlot;
+    }
+
+    // Rule: While holding a Heavy Shield in Main Hand ('weapon'), Off-Hand CANNOT be equipped!
+    if (targetSlot === 'offhand' && isHeavyShield(this.equipped.weapon)) {
+      this.warnAction('Off-hand cannot be equipped while wielding a Heavy Shield in main hand!');
+      return;
+    }
+
+    // Heavy Shield equipped in Main Hand auto-unequips any current Off-Hand back to backpack
+    if (targetSlot === 'weapon' && isHeavyShield(item) && this.equipped.offhand) {
+      if (this.inventory.length >= INV_MAX && !this.equipped.weapon) {
+        this.warnAction('Backpack full — cannot unequip off-hand!');
+        return;
+      }
+      const prevOff = this.equipped.offhand;
+      delete this.equipped.offhand;
+      this.inventory.push(prevOff);
+      this.showToast(`Heavy Shield in Main Hand — unequipped ${prevOff.name}`, '#f0a65a');
     }
 
     // Two-handed weapons automatically unequip offhand back to inventory
@@ -2499,11 +3671,26 @@ export class TowerEngine {
       this.inventory.splice(idx, 1);
     }
     this.equipped[targetSlot] = item;
+    if (targetSlot === 'weapon') {
+      this.syncActiveWeaponTree(true);
+    }
 
     if (isDualWielding(this.equipped)) {
       this.showToast('Dual Wield active! (+22% Spd, Twin Slash)', '#ffd87a');
+    } else if (isHeavyShield(this.equipped.weapon)) {
+      this.showToast('Heavy Shield Bash stance! (Off-hand locked)', '#f2c86b');
     } else if (isShieldBashActive(this.equipped)) {
       this.showToast('Shield Bash stance active!', '#f2c86b');
+    } else if (targetSlot === 'weapon') {
+      const def = WEAPON_TREES[this.activeWeaponTreeId];
+      const mode = getEffectiveCombatMode(this.classId, this.equipped);
+      if (mode === 'ranged' && !CLASSES[this.classId].isRanged) {
+        this.showToast(`${def.shortName} Mastery Active · Ranged Attacks`, '#72d4ff');
+      } else if (mode === 'melee' && CLASSES[this.classId].isRanged) {
+        this.showToast(`${def.shortName} Mastery Active · Melee Attacks`, '#f2b84b');
+      } else {
+        this.showToast(`Switched to ${def.shortName} Skill Web`, def.color);
+      }
     }
 
     this.audio.sfxClick();
@@ -2538,6 +3725,16 @@ export class TowerEngine {
     }
     delete this.equipped[slot];
     this.inventory.push(item);
+    if (slot === 'weapon') {
+      this.syncActiveWeaponTree(true);
+      this.showToast('Unarmed — Bare-Fist Skill Web active!', '#ffd994');
+    } else if (slot === 'armor') {
+      this.showToast('Armor removed — fighting bare-chested!', '#ffd994');
+    } else if (slot === 'helmet') {
+      this.showToast('Helmet removed — bare head!', '#ffd994');
+    } else if (slot === 'boots') {
+      this.showToast('Boots removed — running barefoot!', '#ffd994');
+    }
     this.audio.sfxClick();
     this.clampVitals();
     this.saveRun();
@@ -2545,8 +3742,11 @@ export class TowerEngine {
   }
 
   public upgradeItem(itemId: string, isEquipped: boolean): void {
+    const eqKey = isEquipped
+      ? (Object.keys(this.equipped) as EquipSlot[]).find((k) => this.equipped[k]?.id === itemId)
+      : undefined;
     const item = isEquipped
-      ? Object.values(this.equipped).find((i) => i?.id === itemId)
+      ? (eqKey ? this.equipped[eqKey] : undefined)
       : this.inventory.find((i) => i.id === itemId);
     if (!item) return;
     const cost = getUpgradeCost(item);
@@ -2556,8 +3756,8 @@ export class TowerEngine {
     }
     this.pl.gold -= cost;
     const upgraded = applyItemUpgrade(item);
-    if (isEquipped) {
-      this.equipped[item.slot] = upgraded;
+    if (isEquipped && eqKey) {
+      this.equipped[eqKey] = upgraded;
     } else {
       const idx = this.inventory.findIndex((i) => i.id === itemId);
       if (idx !== -1) this.inventory[idx] = upgraded;
@@ -2575,8 +3775,11 @@ export class TowerEngine {
     slotIndex: number,
     element?: ElementType
   ): void {
+    const eqKey = isEquipped
+      ? (Object.keys(this.equipped) as EquipSlot[]).find((k) => this.equipped[k]?.id === itemId)
+      : undefined;
     const item = isEquipped
-      ? Object.values(this.equipped).find((i) => i?.id === itemId)
+      ? (eqKey ? this.equipped[eqKey] : undefined)
       : this.inventory.find((i) => i.id === itemId);
     if (!item || !item.sockets || slotIndex < 0 || slotIndex >= item.sockets.length) return;
     const cost = getSocketImbueCost(item, slotIndex);
@@ -2586,8 +3789,8 @@ export class TowerEngine {
     }
     this.pl.gold -= cost;
     const updated = applySocketImbue(item, slotIndex, element);
-    if (isEquipped) {
-      this.equipped[item.slot] = updated;
+    if (isEquipped && eqKey) {
+      this.equipped[eqKey] = updated;
     } else {
       const idx = this.inventory.findIndex((i) => i.id === itemId);
       if (idx !== -1) this.inventory[idx] = updated;
@@ -2613,157 +3816,205 @@ export class TowerEngine {
     this.emit();
   }
 
-  public equipAbilityToSlot(abilityId: string, slotIndex: number): void {
+  public allocateStat(key: StatAllocKey): void {
+    if (this.statPoints <= 0) {
+      this.warnAction('No Stat Points left! Level up to earn more.');
+      return;
+    }
+    this.statPoints--;
+    this.allocatedStats[key] = (this.allocatedStats[key] ?? 0) + 1;
+    const meta = STAT_ALLOC_META[key];
+    if (key === 'vitality') this.pl.hp += meta.stats.maxHp ?? 0;
+    if (key === 'arcana') this.pl.mana += meta.stats.maxMana ?? 0;
+    this.audio.sfxClick();
+    this.clampVitals();
+    this.saveRun();
+    this.emit();
+  }
+
+  public respecStats(): void {
+    const spent = STAT_ALLOC_KEYS.reduce((sum, k) => sum + (this.allocatedStats[k] ?? 0), 0);
+    if (spent === 0) {
+      this.warnAction('No stat points allocated to reset.', '#e8c47a');
+      return;
+    }
+    this.allocatedStats = { ...DEFAULT_ALLOCATED_STATS };
+    this.statPoints += spent;
+    this.audio.sfxClick();
+    this.clampVitals();
+    this.showToast(`Refunded ${spent} Stat Points`, '#63a4f5');
+    this.saveRun();
+    this.emit();
+  }
+
+  public equipAbilityToSlot(abilityId: string, slotIndex: number, treeId: WeaponTreeId = this.activeWeaponTreeId): void {
     if (slotIndex < 0 || slotIndex >= 4) return;
-    if (!this.unlockedAbilities.includes(abilityId)) return;
-    const existingIdx = this.equippedAbilities.indexOf(abilityId);
+    const m = this.getWeaponMastery(treeId);
+    if (!m.unlockedAbilities.includes(abilityId)) return;
+    const existingIdx = m.equippedAbilities.indexOf(abilityId);
     if (existingIdx === slotIndex) return;
     if (existingIdx !== -1) {
-      // Swap with target slot so abilities never duplicate
-      this.equippedAbilities[existingIdx] = this.equippedAbilities[slotIndex];
+      m.equippedAbilities[existingIdx] = m.equippedAbilities[slotIndex];
     }
-    this.equippedAbilities[slotIndex] = abilityId;
+    m.equippedAbilities[slotIndex] = abilityId;
+    if (treeId === this.activeWeaponTreeId) this.equippedAbilities = m.equippedAbilities;
     this.audio.sfxClick();
     this.saveRun();
     this.emit();
   }
 
-  public swapAbilitySlots(fromSlot: number, toSlot: number): void {
+  public swapAbilitySlots(fromSlot: number, toSlot: number, treeId: WeaponTreeId = this.activeWeaponTreeId): void {
     if (fromSlot < 0 || fromSlot >= 4 || toSlot < 0 || toSlot >= 4 || fromSlot === toSlot) return;
-    const tmp = this.equippedAbilities[fromSlot];
-    this.equippedAbilities[fromSlot] = this.equippedAbilities[toSlot];
-    this.equippedAbilities[toSlot] = tmp;
+    const m = this.getWeaponMastery(treeId);
+    const tmp = m.equippedAbilities[fromSlot];
+    m.equippedAbilities[fromSlot] = m.equippedAbilities[toSlot];
+    m.equippedAbilities[toSlot] = tmp;
+    if (treeId === this.activeWeaponTreeId) this.equippedAbilities = m.equippedAbilities;
     this.audio.sfxClick();
     this.saveRun();
     this.emit();
   }
 
-  public allocateSkill(nodeId: string): void {
-    const nodes = SKILL_TREES[this.classId];
+  public allocateSkill(nodeId: string, treeId: WeaponTreeId = this.activeWeaponTreeId): void {
+    const def = WEAPON_TREES[treeId];
+    const m = this.getWeaponMastery(treeId);
+    const nodes = def.tree.nodes;
     const node = nodes.find((n) => n.id === nodeId);
     if (!node || node.kind === 'origin') return;
-    const current = this.skillRanks[nodeId] ?? 0;
+    const current = m.ranks[nodeId] ?? 0;
     if (current >= node.maxRank) {
       this.warnAction(`${node.name} is already at max rank.`, '#e8c47a');
       return;
     }
-    if (this.pl.skillPoints <= 0) {
-      this.warnAction('Insufficient Skill Points! Level up to earn more.');
+    if (m.points <= 0) {
+      this.warnAction(`Need ${def.shortName} Mastery Points! Fight with a ${def.shortName} to earn more.`);
       return;
     }
     const byId = new Map(nodes.map((n) => [n.id, n]));
-    if (!isSkillNodeAdjacentAllocated(node, byId, this.skillRanks)) {
+    if (!isSkillNodeAdjacentAllocated(node, byId, m.ranks)) {
       this.warnAction('Cannot allocate — connect an adjacent skill node first.');
       return;
     }
 
-    this.applySkillRankUp(node);
+    this.applySkillRankUp(node, treeId);
+    if (treeId === this.activeWeaponTreeId) this.syncActiveWeaponTree();
     this.audio.sfxLevelUp();
     this.clampVitals();
     this.saveRun();
     this.emit();
   }
 
-  public allocateSkillPath(nodeIds: string[]): void {
+  public allocateSkillPath(nodeIds: string[], treeId: WeaponTreeId = this.activeWeaponTreeId): void {
     if (nodeIds.length === 0) return;
-    if (this.pl.skillPoints <= 0) {
-      this.warnAction('Insufficient Skill Points! Level up to earn more.');
+    const def = WEAPON_TREES[treeId];
+    const m = this.getWeaponMastery(treeId);
+    if (m.points <= 0) {
+      this.warnAction(`Need ${def.shortName} Mastery Points! Fight with a ${def.shortName} to earn more.`);
       return;
     }
-    const nodes = SKILL_TREES[this.classId];
+    const nodes = def.tree.nodes;
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const needed = nodeIds.length;
-    const hadPoints = this.pl.skillPoints;
+    const hadPoints = m.points;
     let allocatedCount = 0;
     for (const id of nodeIds) {
-      if (this.pl.skillPoints <= 0) break;
+      if (m.points <= 0) break;
       const node = byId.get(id);
       if (!node || node.kind === 'origin') continue;
-      if ((this.skillRanks[id] ?? 0) >= node.maxRank) continue;
-      if (!isSkillNodeAdjacentAllocated(node, byId, this.skillRanks)) break;
-      this.applySkillRankUp(node);
+      if ((m.ranks[id] ?? 0) >= node.maxRank) continue;
+      if (!isSkillNodeAdjacentAllocated(node, byId, m.ranks)) break;
+      this.applySkillRankUp(node, treeId);
       allocatedCount++;
     }
     if (allocatedCount === 0) {
-      this.warnAction(`Cannot reach that node — need ${needed} connected Skill Point${needed === 1 ? '' : 's'}.`);
+      this.warnAction(`Cannot reach that node — need ${needed} connected Mastery Point${needed === 1 ? '' : 's'}.`);
       return;
     }
     if (allocatedCount < needed) {
-      this.warnAction(`Allocated ${allocatedCount}/${needed} nodes — need ${needed - hadPoints} more Skill Point${needed - hadPoints === 1 ? '' : 's'} for full path.`, '#f2b84b');
+      this.warnAction(`Allocated ${allocatedCount}/${needed} nodes — need ${needed - hadPoints} more Mastery Point${needed - hadPoints === 1 ? '' : 's'} for full path.`, '#f2b84b');
     } else {
       this.audio.sfxLevelUp();
     }
+    if (treeId === this.activeWeaponTreeId) this.syncActiveWeaponTree();
     this.clampVitals();
     this.saveRun();
     this.emit();
   }
 
-  public refundSkill(nodeId: string): void {
-    const nodes = SKILL_TREES[this.classId];
+  public refundSkill(nodeId: string, treeId: WeaponTreeId = this.activeWeaponTreeId): void {
+    const def = WEAPON_TREES[treeId];
+    const m = this.getWeaponMastery(treeId);
+    const nodes = def.tree.nodes;
     const node = nodes.find((n) => n.id === nodeId);
     if (!node || node.kind === 'origin') return;
-    const current = this.skillRanks[nodeId] ?? 0;
+    const current = m.ranks[nodeId] ?? 0;
     if (current <= 0) {
       this.warnAction('That skill node is not allocated.', '#e8c47a');
       return;
     }
-    if (current === 1 && !canRefundSkillNode(nodes, this.skillRanks, nodeId)) {
+    if (current === 1 && !canRefundSkillNode(nodes, m.ranks, nodeId)) {
       this.warnAction('Cannot refund bridge node — refund outer nodes first.', '#f2935c');
       return;
     }
     if (current <= 1) {
-      delete this.skillRanks[nodeId];
+      delete m.ranks[nodeId];
       if (node.unlockAbilityId) {
-        const starter = STARTER_ABILITY[this.classId];
+        const starter = def.starterAbilityId;
         if (node.unlockAbilityId !== starter) {
-          this.unlockedAbilities = this.unlockedAbilities.filter((a) => a !== node.unlockAbilityId);
-          this.equippedAbilities = this.equippedAbilities.map((a) => (a === node.unlockAbilityId ? null : a));
-          if (!this.equippedAbilities.some((a) => a !== null)) this.equippedAbilities[0] = starter;
+          m.unlockedAbilities = m.unlockedAbilities.filter((a) => a !== node.unlockAbilityId);
+          m.equippedAbilities = m.equippedAbilities.map((a) => (a === node.unlockAbilityId ? null : a));
+          if (!m.equippedAbilities.some((a) => a !== null)) m.equippedAbilities[0] = starter;
         }
       }
     } else {
-      this.skillRanks[nodeId] = current - 1;
+      m.ranks[nodeId] = current - 1;
     }
-    this.pl.skillPoints++;
+    m.points++;
+    if (treeId === this.activeWeaponTreeId) this.syncActiveWeaponTree();
     this.audio.sfxClick();
     this.clampVitals();
     this.saveRun();
     this.emit();
   }
 
-  private applySkillRankUp(node: (typeof SKILL_TREES)['warrior'][number]): void {
-    const current = this.skillRanks[node.id] ?? 0;
-    this.skillRanks[node.id] = current + 1;
-    this.pl.skillPoints--;
+  private applySkillRankUp(node: SkillNode, treeId: WeaponTreeId): void {
+    const def = WEAPON_TREES[treeId];
+    const m = this.getWeaponMastery(treeId);
+    const current = m.ranks[node.id] ?? 0;
+    m.ranks[node.id] = current + 1;
+    m.points--;
 
-    if (node.unlockAbilityId && !this.unlockedAbilities.includes(node.unlockAbilityId)) {
-      this.unlockedAbilities.push(node.unlockAbilityId);
-      const ab = CLASSES[this.classId].abilities.find((a) => a.id === node.unlockAbilityId);
-      const emptyIdx = this.equippedAbilities.indexOf(null);
+    if (node.unlockAbilityId && !m.unlockedAbilities.includes(node.unlockAbilityId)) {
+      m.unlockedAbilities.push(node.unlockAbilityId);
+      const ab = getAbilityDef(node.unlockAbilityId);
+      const emptyIdx = m.equippedAbilities.indexOf(null);
       if (emptyIdx !== -1) {
-        this.equippedAbilities[emptyIdx] = node.unlockAbilityId;
-        this.showToast(`Unlocked ${ab?.name ?? 'Skill'} & placed in Slot ${emptyIdx + 1}!`, '#f2b84b');
+        m.equippedAbilities[emptyIdx] = node.unlockAbilityId;
+        this.showToast(`Unlocked ${ab?.name ?? 'Skill'} (${def.shortName} Slot ${emptyIdx + 1})!`, def.color);
       } else {
-        this.showToast(`Unlocked ${ab?.name ?? 'Skill'}! Drag it onto your hotbar.`, '#f2b84b');
+        this.showToast(`Unlocked ${ab?.name ?? 'Skill'}! Drag it onto your hotbar.`, def.color);
       }
     }
   }
 
-  public respecSkills(): void {
-    const spent = Object.values(this.skillRanks).reduce((a, b) => a + b, 0);
+  public respecSkills(treeId: WeaponTreeId = this.activeWeaponTreeId): void {
+    const def = WEAPON_TREES[treeId];
+    const m = this.getWeaponMastery(treeId);
+    const spent = Object.values(m.ranks).reduce((a, b) => a + b, 0);
     if (spent === 0) {
-      this.warnAction('No skill points allocated to reset.', '#e8c47a');
+      this.warnAction(`No ${def.shortName} Mastery Points allocated to reset.`, '#e8c47a');
       return;
     }
-    this.skillRanks = {};
-    const starter = STARTER_ABILITY[this.classId];
-    this.unlockedAbilities = [starter];
-    this.equippedAbilities = this.equippedAbilities.map((id) => (id === starter ? starter : null));
-    if (!this.equippedAbilities.some((id) => id !== null)) this.equippedAbilities[0] = starter;
-    this.pl.skillPoints += spent;
+    m.ranks = {};
+    const starter = def.starterAbilityId;
+    m.unlockedAbilities = [starter];
+    m.equippedAbilities = m.equippedAbilities.map((id) => (id === starter ? starter : null));
+    if (!m.equippedAbilities.some((id) => id !== null)) m.equippedAbilities[0] = starter;
+    m.points += spent;
+    if (treeId === this.activeWeaponTreeId) this.syncActiveWeaponTree();
     this.audio.sfxClick();
     this.clampVitals();
-    this.showToast(`Refunded ${spent} skill points`, '#63a4f5');
+    this.showToast(`Refunded ${spent} ${def.shortName} Mastery Points`, '#63a4f5');
     this.saveRun();
     this.emit();
   }
@@ -2772,6 +4023,149 @@ export class TowerEngine {
     if (!this.activeDialogue) return;
     this.activeDialogue = null;
     this.emit();
+  }
+
+  public interactCampfireNearby(): void {
+    if (!this.dungeon || this.mode !== 'play') return;
+    const cf = this.dungeon.campfires.find((c) => Math.hypot(this.pl.x - c.x, this.pl.y - c.y) < 46);
+    if (cf) this.restAtCampfire(cf);
+  }
+
+  private restAtCampfire(cf: Campfire): void {
+    const stats = this.getStats();
+    const alreadySet =
+      this.checkpoint?.floor === this.floor && this.checkpoint?.campfireId === cf.id;
+
+    // Immediately set this campfire as the active respawn checkpoint and restore HP/Energy
+    for (const other of this.dungeon.campfires) {
+      other.isCheckpoint = other.id === cf.id;
+    }
+    this.checkpoint = { floor: this.floor, x: cf.x, y: cf.y, campfireId: cf.id };
+    this.pl.hp = stats.maxHp;
+    this.pl.mana = stats.maxMana;
+    this.pl.healFlash = 0.55;
+    this.pl.path = [];
+    this.pl.targetCampfireId = null;
+    cf.usedHeal = true;
+
+    this.audio.unlock();
+    this.audio.sfxCampfireSave();
+    this.gamepad.rumble('interact');
+    this.spawnBurst(cf.x, cf.y - 6, '#ffcf66', 16);
+    this.spawnRing(cf.x, cf.y, 40, '#ffcf66', 0.55);
+    this.spawnText(
+      cf.x,
+      cf.y - 18,
+      alreadySet ? 'RESTED' : 'CHECKPOINT SET',
+      '#ffe28a',
+      true
+    );
+    this.miniMapTimer = 0;
+
+    // Ask the player to confirm before overwriting/saving to disk
+    const floorName = FLOOR_THEMES[Math.min(FLOOR_THEMES.length - 1, this.floor - 1)].name;
+    this.campfirePrompt = {
+      campfireId: cf.id,
+      floor: this.floor,
+      floorName,
+      hasExistingSave: this.hasSavedRun(),
+      checkpointAlreadySet: alreadySet,
+    };
+    this.hoveredWorldItem = null;
+    this.mode = 'paused';
+    this.emit();
+  }
+
+  public confirmCampfireSave(): void {
+    if (!this.campfirePrompt) return;
+    const cf = this.dungeon?.campfires.find((c) => c.id === this.campfirePrompt?.campfireId);
+    const floor = this.campfirePrompt.floor;
+    this.campfirePrompt = null;
+    this.mode = 'play';
+    this.saveRun(true);
+    this.audio.unlock();
+    this.audio.sfxCampfireSave();
+    this.gamepad.rumble('interact');
+    if (cf) {
+      this.spawnBurst(cf.x, cf.y - 6, '#ffbd59', 20);
+      this.spawnRing(cf.x, cf.y, 46, '#ffbd59', 0.65);
+      this.spawnText(cf.x, cf.y - 26, 'GAME SAVED!', '#ffbd59', true);
+    }
+    this.showToast(`Checkpoint set & game saved on Floor ${floor}!`, '#ffbd59');
+    this.emit();
+  }
+
+  public cancelCampfireSave(): void {
+    if (!this.campfirePrompt) return;
+    this.campfirePrompt = null;
+    this.mode = 'play';
+    this.audio.sfxClick();
+    this.showToast('Checkpoint active · Save skipped', '#ffe28a');
+    this.emit();
+  }
+
+  public respawnAtCheckpoint(): void {
+    this.audio.unlock();
+    if (this.checkpoint && this.checkpoint.floor === this.floor && this.dungeon) {
+      const cp = this.checkpoint;
+      const stats = this.getStats();
+      this.pl.x = cp.x;
+      this.pl.y = cp.y + 18;
+      this.pl.lastX = this.pl.x;
+      this.pl.lastY = this.pl.y;
+      this.pl.vx = 0;
+      this.pl.vy = 0;
+      this.pl.path = [];
+      this.pl.targetEnemyId = null;
+      this.pl.targetChestId = null;
+      this.pl.targetLeverId = null;
+      this.pl.targetBrazierId = null;
+      this.pl.targetNpcId = null;
+      this.pl.targetCampfireId = null;
+      this.pl.targetLootId = null;
+      this.pl.moveMarker = null;
+      this.pl.dashTimer = 0;
+      this.pl.hitFlash = 0;
+      this.pl.healFlash = 0.65;
+      this.pl.trapHitCooldown = 0.8;
+      this.hurtVignette = 0;
+      this.pl.hp = stats.maxHp;
+      this.pl.mana = stats.maxMana;
+      this.projectiles = [];
+      this.companionX = this.pl.x - 18;
+      this.companionY = this.pl.y + 6;
+      // Gently clear immediate aggro around the safe campfire
+      for (const en of this.enemies) {
+        const d = Math.hypot(en.x - cp.x, en.y - cp.y);
+        if (d < 150) {
+          en.aggro = false;
+          en.alertTimer = 0;
+          if (d < 85 && d > 0.01) {
+            const nx = cp.x + ((en.x - cp.x) / d) * 115;
+            const ny = cp.y + ((en.y - cp.y) / d) * 115;
+            if (isWorldWalkable(this.dungeon, nx, ny)) {
+              en.x = nx;
+              en.y = ny;
+            }
+          }
+        }
+      }
+      this.campfirePrompt = null;
+      this.hoveredWorldItem = null;
+      this.mode = 'play';
+      this.camCenter(1, true);
+      this.spawnBurst(cp.x, cp.y - 6, '#ffe28a', 20);
+      this.spawnRing(cp.x, cp.y, 48, '#ffe28a', 0.65);
+      this.spawnText(cp.x, cp.y - 20, 'RESPAWNED', '#ffe28a', true);
+      this.audio.sfxCampfireSave();
+      this.showToast('Respawned at Sanctuary Campfire!', '#ffe28a');
+      this.miniMapTimer = 0;
+      this.emit();
+      return;
+    }
+    if (this.hasSavedRun()) {
+      this.continueRun();
+    }
   }
 
   public playNpcSpeak(voice: NpcVoiceId): void {
@@ -2803,8 +4197,10 @@ export class TowerEngine {
       this.pl.potions += 2;
       this.showToast('+2 Healing Potions', '#e05a5a');
     } else if (s.kind === 'skill_tome') {
-      this.pl.skillPoints += 1;
-      this.showToast('+1 Skill Point acquired', '#be84f7');
+      const m = this.getWeaponMastery(this.activeWeaponTreeId);
+      m.points += 1;
+      this.pl.skillPoints = m.points;
+      this.showToast(`+1 ${WEAPON_TREES[this.activeWeaponTreeId].shortName} Mastery Point`, '#be84f7');
     } else if (s.kind === 'weapon_upgrade') {
       const w = this.equipped.weapon;
       if (w) {
@@ -2857,10 +4253,15 @@ export class TowerEngine {
     q.claimed = true;
     this.pl.gold += q.rewardGold;
     this.addXp(q.rewardXp);
-    if (q.rewardSkillPoint) this.pl.skillPoints += q.rewardSkillPoint;
+    if (q.rewardSkillPoint) {
+      const m = this.getWeaponMastery(this.activeWeaponTreeId);
+      m.points += q.rewardSkillPoint;
+      this.pl.skillPoints = m.points;
+      this.statPoints += q.rewardSkillPoint;
+    }
     this.audio.sfxLevelUp();
     this.showToast(
-      `Quest Complete: +${q.rewardGold}g${q.rewardSkillPoint ? ` · +${q.rewardSkillPoint} SP` : ''}`,
+      `Quest Complete: +${q.rewardGold}g${q.rewardSkillPoint ? ` · +${q.rewardSkillPoint} MP & Stat Pt` : ''}`,
       '#f2b84b'
     );
     this.saveRun();
@@ -3007,7 +4408,9 @@ export class TowerEngine {
         emitGamepadSample(gp, dt);
       }
 
-      if (this.mode === 'play') {
+      if (this.mode === 'loading') {
+        this.stepLoadingJob();
+      } else if (this.mode === 'play') {
         this.runTimeSec += dt;
         if (gp.connected) {
           this.handlePlayGamepad(gp, dt);
@@ -3022,15 +4425,23 @@ export class TowerEngine {
         this.updateMenuBackdrop(dt);
       }
 
-      this.draw();
-      if (this.mode === 'play' || this.mode === 'paused' || this.mode === 'floorClear') {
-        this.drawMiniMap();
+      if (this.mode !== 'loading') {
+        this.draw();
+      }
+      if (this.mode === 'play' || this.mode === 'floorClear') {
+        this.miniMapTimer -= dt;
+        if (this.miniMapTimer <= 0) {
+          this.miniMapTimer = 0.08;
+          this.drawMiniMap();
+        }
       }
 
-      this.emitTimer += dt;
-      if (this.emitTimer >= 0.09) {
-        this.emitTimer = 0;
-        this.emit();
+      if (this.mode !== 'loading') {
+        this.emitTimer += dt;
+        if (this.emitTimer >= 0.09) {
+          this.emitTimer = 0;
+          this.emit();
+        }
       }
 
       this.rafId = requestAnimationFrame(tick);
@@ -3053,6 +4464,9 @@ export class TowerEngine {
     if (closestLootIdx !== -1) {
       const l = this.loot[closestLootIdx];
       if (this.pickupLoot(l)) {
+        if (this.hoveredWorldItem?.item.id === l.item?.id && l.item) {
+          this.hoveredWorldItem = null;
+        }
         this.loot.splice(closestLootIdx, 1);
         this.gamepad.rumble('interact');
       }
@@ -3075,6 +4489,12 @@ export class TowerEngine {
       this.gamepad.rumble('interact');
       this.openFloorClearSummary();
       return true;
+    }
+    for (const cf of this.dungeon.campfires) {
+      if (Math.hypot(this.pl.x - cf.x, this.pl.y - cf.y) < 46) {
+        this.restAtCampfire(cf);
+        return true;
+      }
     }
     for (const npc of this.dungeon.npcs) {
       if (Math.hypot(this.pl.x - npc.x, this.pl.y - npc.y) < 44) {
@@ -3143,7 +4563,7 @@ export class TowerEngine {
   }
 
   private handlePlayGamepad(gp: import('./gamepad').GamepadSample, dt: number): void {
-    // Active NPC dialogue: A or B closes dialogue immediately without attacking/casting
+    // Active NPC dialogue: A or B closes immediately without attacking/casting
     if (this.activeDialogue) {
       if (gp.aPressed || gp.bPressed) {
         this.audio.sfxClick();
@@ -3252,8 +4672,8 @@ export class TowerEngine {
 
     // RT (Right Trigger) -> Attack
     if (gp.attackHeld && this.pl.attackTimer <= 0) {
-      const range = Math.max(cls.attackRange + (this.equipped.weapon?.attackRangeBonus ?? 0), 34);
-      const target = this.findBestControllerTarget(cls.isRanged ? range + 60 : range + 14);
+      const eff = this.getEffectiveAttackRange();
+      const target = this.findBestControllerTarget(eff.isRanged ? eff.range + 60 : eff.range + 14);
       if (target) {
         this.pl.targetEnemyId = target.id;
         this.gpAimX = target.x;
@@ -3322,6 +4742,7 @@ export class TowerEngine {
     this.pl.attackLunge = Math.max(0, this.pl.attackLunge - dt);
     this.pl.warCryTimer = Math.max(0, this.pl.warCryTimer - dt);
     this.pl.smokeVeilTimer = Math.max(0, this.pl.smokeVeilTimer - dt);
+    this.pl.trapHitCooldown = Math.max(0, this.pl.trapHitCooldown - dt);
     if (this.shakeTimer > 0) this.shakeTimer = Math.max(0, this.shakeTimer - dt);
     if (this.pl.moveMarker) {
       this.pl.moveMarker.timer -= dt;
@@ -3368,19 +4789,16 @@ export class TowerEngine {
       revealFog(this.dungeon, this.pl.x, this.pl.y, 8);
     }
 
-    // Target enemy chase & auto-attack (check LOS for ranged attacks!)
+    // Target enemy chase & auto-attack (check LOS for ranged weapons!)
     if (this.pl.targetEnemyId) {
       const target = this.enemies.find((e) => e.id === this.pl.targetEnemyId);
       if (!target) {
         this.pl.targetEnemyId = null;
       } else {
         const d = Math.hypot(target.x - this.pl.x, target.y - this.pl.y);
-        const effRange =
-          isShieldBashActive(this.equipped)
-            ? 32
-            : cls.attackRange + (this.equipped.weapon?.attackRangeBonus ?? 0);
-        const canSee = !cls.isRanged || isShieldBashActive(this.equipped) || hasLineOfSight(this.dungeon, this.pl.x, this.pl.y, target.x, target.y);
-        if (d <= effRange + target.size * 0.5 && canSee) {
+        const eff = this.getEffectiveAttackRange();
+        const canSee = !eff.isRanged || hasLineOfSight(this.dungeon, this.pl.x, this.pl.y, target.x, target.y);
+        if (d <= eff.range + target.size * 0.5 && canSee) {
           this.pl.path = [];
           if (this.pl.attackTimer <= 0) this.performBasicAttack(target);
         } else if (this.pl.path.length === 0 || Math.random() < 0.08) {
@@ -3433,6 +4851,16 @@ export class TowerEngine {
       }
     }
 
+    // Campfire rest & save!
+    if (this.pl.targetCampfireId) {
+      const cf = this.dungeon.campfires.find((c) => c.id === this.pl.targetCampfireId);
+      if (cf && Math.hypot(cf.x - this.pl.x, cf.y - this.pl.y) < 34) {
+        this.restAtCampfire(cf);
+        this.pl.targetCampfireId = null;
+        this.pl.path = [];
+      }
+    }
+
     // NPC interaction!
     if (this.pl.targetNpcId) {
       const npc = this.dungeon.npcs.find((n) => n.id === this.pl.targetNpcId);
@@ -3480,6 +4908,9 @@ export class TowerEngine {
         this.settings.autoPickup && (l.kind === 'gold' || l.kind === 'potion' || l.kind === 'mana_potion') && d < 28;
       if (shouldAuto || (this.pl.targetLootId === l.id && d < 20)) {
         if (this.pickupLoot(l)) {
+          if (this.hoveredWorldItem?.item.id === l.item?.id && l.item) {
+            this.hoveredWorldItem = null;
+          }
           this.loot.splice(i, 1);
           if (this.pl.targetLootId === l.id) this.pl.targetLootId = null;
         }
@@ -3506,6 +4937,8 @@ export class TowerEngine {
     // Lazily generate visible region + 10+ blocks ahead scaled by speed & velocity; freeze explored rooms behind you
     this.streamAroundViewAndPlayer(stats);
 
+    this.updateTraps(dt);
+    this.updatePuzzles(dt);
     this.updateEnemies(dt, stats);
     this.updateCompanion(dt, stats);
     this.updateProjectiles(dt);
@@ -3606,8 +5039,11 @@ export class TowerEngine {
         this.pl.potions += npc.giftValue ?? 1;
         giftNote = `Received +${npc.giftValue ?? 1} Healing Flask`;
       } else if (npc.giftKind === 'sp') {
-        this.pl.skillPoints += npc.giftValue ?? 1;
-        giftNote = `Received +${npc.giftValue ?? 1} Skill Point!`;
+        const amt = npc.giftValue ?? 1;
+        const m = this.getWeaponMastery(this.activeWeaponTreeId);
+        m.points += amt;
+        this.pl.skillPoints = m.points;
+        giftNote = `Received +${amt} ${WEAPON_TREES[this.activeWeaponTreeId].shortName} Mastery Point!`;
       }
     }
 
@@ -3626,7 +5062,16 @@ export class TowerEngine {
     this.emit();
   }
 
-  private openChest(c: { id: string; x: number; y: number; opened: boolean; rarity: Item['rarity']; isTrap?: boolean }): void {
+  private openChest(c: Chest): void {
+    if (c.lockedByPuzzleId) {
+      const pz = this.dungeon?.puzzles.find((p) => p.id === c.lockedByPuzzleId);
+      if (!pz || !pz.solved) {
+        this.spawnText(c.x, c.y - 16, 'SEALED', '#c77dff');
+        this.warnAction('Locked by Rune Seal — step on Rune Plates I -> II -> III nearby!', '#c77dff');
+        return;
+      }
+    }
+
     c.opened = true;
 
     // TRAP CHEST transforms into a fierce Ravenous Mimic!
@@ -3772,6 +5217,158 @@ export class TowerEngine {
       this.enemies.push(add);
       this.totalEnemiesOnFloor++;
       this.spawnBurst(sx, sy, boss.isBoss ? '#df69ff' : '#ff7e3a', 12);
+    }
+  }
+
+  private updateTraps(dt: number): void {
+    if (!this.dungeon) return;
+    for (const tr of this.dungeon.traps) {
+      if (!this.isTileActive(tr.x, tr.y)) continue;
+
+      if (tr.hidden) {
+        if (tr.revealedTimer && tr.revealedTimer > 0) {
+          tr.revealedTimer = Math.max(0, tr.revealedTimer - dt);
+        }
+        const dist = Math.hypot(this.pl.x - tr.x, this.pl.y - tr.y);
+        if (tr.state === 'idle') {
+          if (dist < 11) {
+            tr.state = 'active';
+            tr.timer = 0.72;
+            tr.revealedTimer = 1.15;
+            this.audio.sfxTrapSnap(tr.x - this.pl.x, dist);
+            const burstCol = tr.kind === 'flame' ? '#ff7e2b' : tr.kind === 'void_snare' ? '#c86bff' : '#d6dfed';
+            this.spawnVfx({
+              kind: 'trap_burst',
+              x: tr.x,
+              y: tr.y,
+              angle: 0,
+              radius: 13,
+              color: burstCol,
+              life: 0.28,
+              maxLife: 0.28,
+            });
+            if (this.pl.trapHitCooldown <= 0) {
+              this.pl.trapHitCooldown = 0.85;
+              this.damagePlayer(9 + this.floor * 3);
+              this.shake(0.16, 2.6);
+              if (tr.kind === 'flame') {
+                this.spawnText(this.pl.x, this.pl.y - 18, 'HIDDEN FLAME!', '#ff8533');
+              } else if (tr.kind === 'void_snare') {
+                this.pl.path = [];
+                this.spawnText(this.pl.x, this.pl.y - 18, 'HIDDEN SNARE!', '#d178ff');
+              } else {
+                this.spawnText(this.pl.x, this.pl.y - 18, 'HIDDEN SPIKES!', '#ff7070');
+              }
+            }
+          }
+        } else if (tr.state === 'active') {
+          tr.timer -= dt;
+          if (tr.timer <= 0) {
+            tr.state = 'cooldown';
+            tr.timer = 2.0;
+          }
+        } else {
+          tr.timer -= dt;
+          if (tr.timer <= 0) {
+            tr.state = 'idle';
+          }
+        }
+        continue;
+      }
+
+      // Visible timed path-covering traps cycle together across the entire corridor width
+      const cycle = (this.worldTime + tr.phaseOffset) % 4.5;
+      const prevState = tr.state;
+      if (cycle < 2.1) {
+        tr.state = 'idle';
+      } else if (cycle < 2.95) {
+        tr.state = 'telegraph';
+      } else if (cycle < 3.75) {
+        tr.state = 'active';
+      } else {
+        tr.state = 'cooldown';
+      }
+
+      if (tr.state === 'active' && prevState !== 'active') {
+        const relX = tr.x - this.pl.x;
+        const dist = Math.hypot(relX, tr.y - this.pl.y);
+        if (dist < 190) {
+          this.audio.sfxTrapSnap(relX, dist);
+        }
+        const burstCol = tr.kind === 'flame' ? '#ff7e2b' : tr.kind === 'void_snare' ? '#c86bff' : '#d6dfed';
+        this.spawnVfx({
+          kind: 'trap_burst',
+          x: tr.x,
+          y: tr.y,
+          angle: 0,
+          radius: 13,
+          color: burstCol,
+          life: 0.28,
+          maxLife: 0.28,
+        });
+      }
+
+      if (tr.state === 'active' && this.pl.trapHitCooldown <= 0) {
+        if (Math.hypot(this.pl.x - tr.x, this.pl.y - tr.y) < 12) {
+          this.pl.trapHitCooldown = 0.85;
+          const rawDmg = 9 + this.floor * 3;
+          this.damagePlayer(rawDmg);
+          this.shake(0.14, 2.4);
+          if (tr.kind === 'flame') {
+            this.spawnText(this.pl.x, this.pl.y - 18, 'SCORCHED!', '#ff8533');
+          } else if (tr.kind === 'void_snare') {
+            this.pl.path = [];
+            this.spawnText(this.pl.x, this.pl.y - 18, 'SNARED!', '#d178ff');
+          } else {
+            this.spawnText(this.pl.x, this.pl.y - 18, 'SPIKED!', '#ff7070');
+          }
+        }
+      }
+    }
+  }
+
+  private updatePuzzles(dt: number): void {
+    if (!this.dungeon) return;
+    for (const pz of this.dungeon.puzzles) {
+      if (pz.resetFlash > 0) pz.resetFlash = Math.max(0, pz.resetFlash - dt);
+      for (const pl of pz.plates) {
+        if (pl.flashTimer > 0) pl.flashTimer = Math.max(0, pl.flashTimer - dt);
+      }
+      if (pz.solved) continue;
+
+      for (const plate of pz.plates) {
+        if (Math.hypot(this.pl.x - plate.x, this.pl.y - plate.y) < 13) {
+          if (plate.activated) continue;
+          if (plate.index === pz.step) {
+            plate.activated = true;
+            plate.flashTimer = 0.35;
+            pz.step++;
+            this.audio.sfxPuzzlePlate(plate.index, false);
+            this.spawnBurst(plate.x, plate.y, '#6bf29c', 9);
+            this.spawnText(plate.x, plate.y - 12, `RUNE ${plate.index === 1 ? 'I' : plate.index === 2 ? 'II' : 'III'}`, '#6bf29c');
+            if (pz.step > 3) {
+              pz.solved = true;
+              this.audio.sfxPuzzleSolve();
+              const chest = this.dungeon.chests.find((c) => c.id === pz.rewardChestId);
+              if (chest) {
+                this.spawnRing(chest.x, chest.y, 32, '#6bf29c', 0.55);
+                this.spawnBurst(chest.x, chest.y, '#6bf29c', 18);
+                this.spawnText(chest.x, chest.y - 18, 'SEAL BROKEN!', '#6bf29c', true);
+              }
+              this.showToast('Rune Seal Broken! Vault Chest Unlocked!', '#6bf29c');
+            }
+          } else if (plate.flashTimer <= 0) {
+            for (const all of pz.plates) {
+              all.activated = false;
+              all.flashTimer = 0.5;
+            }
+            pz.step = 1;
+            pz.resetFlash = 0.45;
+            this.audio.sfxPuzzlePlate(1, true);
+            this.spawnText(plate.x, plate.y - 12, 'RESET', '#ff6e7a');
+          }
+        }
+      }
     }
   }
 
@@ -3961,6 +5558,17 @@ export class TowerEngine {
         en.lastSeenY = this.pl.y;
         en.lostSightTimer = 0;
         en.path = [];
+        if (en.isHorde) {
+          for (const other of this.enemies) {
+            if (other.id !== en.id && other.isHorde && !other.aggro && Math.hypot(other.x - en.x, other.y - en.y) < 95) {
+              other.aggro = true;
+              other.seenByPlayer = true;
+              other.lastSeenX = this.pl.x;
+              other.lastSeenY = this.pl.y;
+              other.alertTimer = 0.55;
+            }
+          }
+        }
       } else {
         en.hasVision = false;
         if (en.aggro) {
@@ -4340,7 +5948,9 @@ export class TowerEngine {
 
     if (this.pl.hp <= 0) {
       this.mode = 'gameOver';
-      this.clearSave();
+      if (!this.checkpoint && this.savedAtCampFloor === null) {
+        this.clearSave();
+      }
       this.emit();
     }
   }
@@ -4436,198 +6046,23 @@ export class TowerEngine {
     const ty0 = Math.max(0, Math.floor(this.CAM.y / TILE) - 1);
     const tx1 = Math.min(GRID_W - 1, Math.ceil((this.CAM.x + this.vw()) / TILE) + 1);
     const ty1 = Math.min(GRID_H - 1, Math.ceil((this.CAM.y + this.vh()) / TILE) + 1);
+    const visX0 = (tx0 - 2) * TILE;
+    const visY0 = (ty0 - 2) * TILE;
+    const visX1 = (tx1 + 3) * TILE;
+    const visY1 = (ty1 + 3) * TILE;
 
-    // Patch 0.03: Studio-quality 16-bit masonry walls, banners/chains, varied flagstones, puddles & wall AO
-    const q = this.settings.quality;
-    const isLowish = q === 'potato' || q === 'low';
-    for (let ty = ty0; ty <= ty1; ty++) {
-      for (let tx = tx0; tx <= tx1; tx++) {
-        const idx = ty * GRID_W + tx;
-        const px = tx * TILE;
-        const py = ty * TILE;
-        // Skip rendering ungenerated tiles completely
-        if (this.dungeon.generated[idx] === 0) {
-          x.fillStyle = '#06050a';
-          x.fillRect(px, py, TILE, TILE);
-          continue;
-        }
-        const val = this.dungeon.grid[idx];
-        const hash = this.dungeon.tileDecor[idx];
-
-        if (val === 0) {
-          const southFloor = tileAt(this.dungeon, tx, ty + 1) > 0;
-          const northFloor = tileAt(this.dungeon, tx, ty - 1) > 0;
-          const westFloor = tileAt(this.dungeon, tx - 1, ty) > 0;
-          const eastFloor = tileAt(this.dungeon, tx + 1, ty) > 0;
-          x.fillStyle = theme.wallTop;
-          x.fillRect(px, py, TILE, TILE);
-
-          // Subtle stone block crown texture on deep roof tiles
-          if (!isLowish && !southFloor && hash > 190) {
-            x.fillStyle = 'rgba(0,0,0,0.24)';
-            x.fillRect(px + (hash % 7) + 1, py + 3, 6, 1);
-            x.fillRect(px + 2, py + 11, 5, 1);
-          }
-
-          // Top wall parapet edge bevels facing rooms
-          if (northFloor) {
-            x.fillStyle = 'rgba(255,255,255,0.08)';
-            x.fillRect(px, py, TILE, 2);
-            x.fillStyle = 'rgba(0,0,0,0.3)';
-            x.fillRect(px, py + 2, TILE, 1);
-          }
-          if (westFloor) {
-            x.fillStyle = 'rgba(255,255,255,0.07)';
-            x.fillRect(px, py, 2, TILE);
-          }
-          if (eastFloor) {
-            x.fillStyle = 'rgba(0,0,0,0.35)';
-            x.fillRect(px + TILE - 2, py, 2, TILE);
-          }
-
-          // Rich south-facing masonry brick courses, hanging chains & banners
-          if (southFloor) {
-            // Parapet cap lip
-            x.fillStyle = 'rgba(255,255,255,0.12)';
-            x.fillRect(px, py + 3, TILE, 1);
-            x.fillStyle = 'rgba(0,0,0,0.45)';
-            x.fillRect(px, py + 4, TILE, 1);
-
-            // Two-tone vertical stone wall face
-            x.fillStyle = theme.wallFace;
-            x.fillRect(px, py + 5, TILE, 11);
-            x.fillStyle = 'rgba(255,255,255,0.06)';
-            x.fillRect(px, py + 5, TILE, 3);
-            x.fillStyle = 'rgba(0,0,0,0.22)';
-            x.fillRect(px, py + 13, TILE, 3);
-
-            // Running-bond brick mortar courses
-            x.fillStyle = 'rgba(0,0,0,0.48)';
-            x.fillRect(px, py + 8, TILE, 1);
-            x.fillRect(px, py + 12, TILE, 1);
-            const off = (tx + ty) % 2 === 0 ? 0 : 4;
-            x.fillRect(px + ((5 + off) % 14), py + 5, 1, 3);
-            x.fillRect(px + ((12 + off) % 14), py + 9, 1, 3);
-            x.fillRect(px + ((3 + off) % 14), py + 13, 1, 2);
-
-            // Highlighted brick corner flecks
-            if (!isLowish && hash > 120) {
-              x.fillStyle = 'rgba(255,255,255,0.09)';
-              x.fillRect(px + ((6 + off) % 12), py + 6, 3, 1);
-              x.fillRect(px + ((1 + off) % 11), py + 10, 4, 1);
-            }
-
-            // Ground skirt shadow line
-            x.fillStyle = '#09070e';
-            x.fillRect(px, py + 15, TILE, 1);
-
-            if (!isLowish) {
-              if (hash > 238 && this.floor >= 5) {
-                // Weathered crimson/violet dungeon tapestry banner
-                x.fillStyle = this.floor === 10 ? '#5c2670' : '#6e232c';
-                x.fillRect(px + 5, py + 5, 6, 8);
-                x.fillStyle = this.floor === 10 ? '#8c3da8' : '#9c3441';
-                x.fillRect(px + 6, py + 5, 4, 6);
-                x.fillStyle = '#d9b15f';
-                x.fillRect(px + 5, py + 5, 6, 1);
-                x.fillRect(px + 7, py + 8, 2, 2);
-                x.fillStyle = '#33121a';
-                x.fillRect(px + 5, py + 13, 2, 1);
-                x.fillRect(px + 9, py + 13, 2, 1);
-              } else if (hash > 224) {
-                // Hanging iron chain
-                x.fillStyle = '#474354';
-                for (let cy = 5; cy <= 12; cy += 2) {
-                  x.fillRect(px + 10, py + cy, 1, 1);
-                  x.fillRect(px + 11, py + cy + 1, 1, 1);
-                }
-              } else if (hash < 28 && (this.floor === 2 || this.floor === 4)) {
-                // Creeping moss / damp vines
-                x.fillStyle = '#315e3b';
-                x.fillRect(px + 2, py + 5, 3, 4);
-                x.fillRect(px + 4, py + 5, 2, 6);
-                x.fillStyle = '#4e8a58';
-                x.fillRect(px + 3, py + 5, 1, 3);
-              }
-            }
-          }
-        } else {
-          // Varied flagstone slabs with offset seams & subtle surface highlights
-          const checker = (tx + ty) % 2 === 0;
-          x.fillStyle = val === 2 ? theme.floorAccent : checker ? theme.floorA : theme.floorB;
-          x.fillRect(px, py, TILE, TILE);
-
-          // Inner slab bevel (NW highlight, SE shadow seam)
-          x.fillStyle = 'rgba(255,255,255,0.035)';
-          x.fillRect(px + 1, py + 1, TILE - 2, 1);
-          x.fillRect(px + 1, py + 1, 1, TILE - 2);
-          x.fillStyle = 'rgba(0,0,0,0.28)';
-          x.fillRect(px, py + 15, TILE, 1);
-          x.fillRect(px + 15, py, 1, TILE);
-
-          // Subtle secondary sub-slab mortar divider for larger-looking stone floor feel
-          if (!isLowish && val !== 2) {
-            x.fillStyle = 'rgba(0,0,0,0.16)';
-            if (hash % 3 === 0) x.fillRect(px, py + 8, TILE, 1);
-            else if (hash % 3 === 1) x.fillRect(px + 8, py, 1, TILE);
-          }
-
-          // Ambient occlusion shadows cast by surrounding walls
-          if (!isLowish) {
-            if (tileAt(this.dungeon, tx, ty - 1) === 0) {
-              x.fillStyle = 'rgba(0,0,0,0.48)';
-              x.fillRect(px, py, TILE, 5);
-              x.fillStyle = 'rgba(0,0,0,0.18)';
-              x.fillRect(px, py + 5, TILE, 3);
-            }
-            if (tileAt(this.dungeon, tx - 1, ty) === 0) {
-              x.fillStyle = 'rgba(0,0,0,0.28)';
-              x.fillRect(px, py, 3, TILE);
-            }
-            if (tileAt(this.dungeon, tx + 1, ty) === 0) {
-              x.fillStyle = 'rgba(0,0,0,0.18)';
-              x.fillRect(px + TILE - 2, py, 2, TILE);
-            }
-          }
-
-          // Decorative floor accents
-          if (val === 2) {
-            x.fillStyle = this.floor === 10 ? 'rgba(223,105,255,0.22)' : 'rgba(217,154,62,0.2)';
-            x.fillRect(px + 1, py + 1, TILE - 2, 1);
-            x.fillRect(px + 1, py + 14, TILE - 2, 1);
-            if (!isLowish) {
-              x.fillStyle = this.floor === 10 ? 'rgba(223,105,255,0.09)' : 'rgba(217,154,62,0.09)';
-              x.fillRect(px + 3, py + 3, TILE - 6, TILE - 6);
-              if (checker) {
-                x.fillStyle = this.floor === 10 ? 'rgba(255,210,255,0.09)' : 'rgba(255,230,170,0.08)';
-                x.fillRect(px + 7, py + 7, 2, 2);
-              }
-            }
-          } else if (q !== 'potato' && hash < 24) {
-            // Hairline flagstone crack
-            x.fillStyle = 'rgba(0,0,0,0.38)';
-            x.fillRect(px + 3, py + 5, 4, 1);
-            x.fillRect(px + 6, py + 6, 3, 1);
-            x.fillRect(px + 8, py + 7, 1, 2);
-          } else if (!isLowish && hash > 236 && (this.floor === 2 || this.floor === 4)) {
-            // Shallow reflective damp water puddle / moss patch
-            if (this.floor === 2) {
-              x.fillStyle = 'rgba(42,92,118,0.45)';
-              x.fillRect(px + 3, py + 5, 8, 5);
-              x.fillStyle = 'rgba(130,205,235,0.28)';
-              x.fillRect(px + 5, py + 6, 3, 1);
-            } else {
-              x.fillStyle = 'rgba(65,126,76,0.45)';
-              x.fillRect(px + 2, py + 10, 4, 2);
-              x.fillRect(px + 4, py + 9, 2, 1);
-            }
-          } else if (!isLowish && hash > 214) {
-            // Tiny chipped stone pebble highlight
-            x.fillStyle = 'rgba(255,255,255,0.055)';
-            x.fillRect(px + ((tx * 3) % 10) + 3, py + ((ty * 5) % 10) + 3, 2, 1);
-          }
-        }
+    // Single-blit pre-baked static dungeon terrain for ultra-high FPS!
+    if (this.terrainCanvas && this.terrainFullyPreloaded) {
+      const srcX = Math.max(0, tx0 * TILE);
+      const srcY = Math.max(0, ty0 * TILE);
+      const srcW = Math.min(WORLD_W - srcX, (tx1 - tx0 + 1) * TILE);
+      const srcH = Math.min(WORLD_H - srcY, (ty1 - ty0 + 1) * TILE);
+      if (srcW > 0 && srcH > 0) {
+        x.drawImage(this.terrainCanvas, srcX, srcY, srcW, srcH, srcX, srcY, srcW, srcH);
       }
+    } else {
+      x.fillStyle = theme.floorA;
+      x.fillRect(tx0 * TILE, ty0 * TILE, (tx1 - tx0 + 1) * TILE, (ty1 - ty0 + 1) * TILE);
     }
 
     // Subtle carved sanctum floor rune circle around the exit stairs (only once explored)
@@ -4645,12 +6080,27 @@ export class TowerEngine {
     // Persistent ground decals (scorch marks, cracks, frost crystals, blood splatter, runes)
     if (this.settings.quality !== 'potato') {
       for (const d of this.decals) {
+        if (d.x < visX0 || d.x > visX1 || d.y < visY0 || d.y > visY1) continue;
         if (this.isTileExplored(d.x, d.y)) drawDecal(x, d);
       }
     }
 
     if (stairsVisible) {
       this.drawStairs(x, this.dungeon.stairsX, this.dungeon.stairsY);
+    }
+
+    for (const tr of this.dungeon.traps) {
+      if (tr.x < visX0 || tr.x > visX1 || tr.y < visY0 || tr.y > visY1) continue;
+      if (!this.isTileExplored(tr.x, tr.y)) continue;
+      drawTrap16Bit(x, tr, this.worldTime);
+    }
+
+    for (const pz of this.dungeon.puzzles) {
+      for (const pl of pz.plates) {
+        if (pl.x < visX0 || pl.x > visX1 || pl.y < visY0 || pl.y > visY1) continue;
+        if (!this.isTileExplored(pl.x, pl.y)) continue;
+        drawPuzzlePlate16Bit(x, pl, pz, this.worldTime);
+      }
     }
 
     if (this.pl.moveMarker) {
@@ -4729,7 +6179,8 @@ export class TowerEngine {
     }> = [];
 
     for (const p of this.dungeon.props) {
-      if (p.broken || !this.isTileExplored(p.x, p.y)) continue;
+      if (p.broken || p.x < visX0 || p.x > visX1 || p.y < visY0 || p.y > visY1) continue;
+      if (!this.isTileExplored(p.x, p.y)) continue;
       if (p.kind === 'bones') {
         x.fillStyle = '#756f68';
         x.fillRect(p.x - 3, p.y, 4, 1);
@@ -4788,6 +6239,7 @@ export class TowerEngine {
     }
 
     for (const lv of this.dungeon.levers) {
+      if (lv.x < visX0 || lv.x > visX1 || lv.y < visY0 || lv.y > visY1) continue;
       if (!this.isTileExplored(lv.x, lv.y)) continue;
       drawList.push({
         y: lv.y,
@@ -4810,6 +6262,7 @@ export class TowerEngine {
     }
 
     for (const br of this.dungeon.braziers) {
+      if (br.x < visX0 || br.x > visX1 || br.y < visY0 || br.y > visY1) continue;
       if (!this.isTileExplored(br.x, br.y)) continue;
       drawList.push({
         y: br.y,
@@ -4833,6 +6286,7 @@ export class TowerEngine {
     }
 
     for (const npc of this.dungeon.npcs) {
+      if (npc.x < visX0 || npc.x > visX1 || npc.y < visY0 || npc.y > visY1) continue;
       if (!this.isTileExplored(npc.x, npc.y)) continue;
       drawList.push({
         y: npc.y,
@@ -4855,7 +6309,28 @@ export class TowerEngine {
       });
     }
 
+    for (const cf of this.dungeon.campfires) {
+      if (cf.x < visX0 || cf.x > visX1 || cf.y < visY0 || cf.y > visY1) continue;
+      if (!this.isTileExplored(cf.x, cf.y)) continue;
+      drawList.push({
+        y: cf.y,
+        fn: () => {
+          const isLive = this.isTileActive(cf.x, cf.y);
+          drawCampfire16Bit(x, cf, this.worldTime, !isLive);
+          worldLabels.push({
+            x: cf.x,
+            y: cf.y - 20,
+            text: cf.isCheckpoint ? 'CHECKPOINT · ACTIVE' : 'CAMPFIRE · CHECKPOINT',
+            size: 5,
+            font: 'display',
+            color: cf.isCheckpoint ? '#ffe899' : '#ffbd59',
+          });
+        },
+      });
+    }
+
     for (const c of this.dungeon.chests) {
+      if (c.x < visX0 || c.x > visX1 || c.y < visY0 || c.y > visY1) continue;
       if (!this.isTileExplored(c.x, c.y)) continue;
       drawList.push({
         y: c.y,
@@ -4863,9 +6338,14 @@ export class TowerEngine {
           const isLive = this.isTileActive(c.x, c.y);
           const isTwitching = isLive && c.isTrap && !c.opened && (c.twitchTimer ?? 1) < 0;
           const jitterX = isTwitching ? Math.sin(this.worldTime * 60) * 1.1 : 0;
+          const locked = Boolean(
+            !c.opened &&
+              c.lockedByPuzzleId &&
+              !this.dungeon?.puzzles.find((p) => p.id === c.lockedByPuzzleId)?.solved
+          );
           if (!c.opened && this.settings.quality !== 'potato') {
             const g = x.createRadialGradient(c.x, c.y, 1, c.x, c.y, 20);
-            g.addColorStop(0, `${RARITY_META[c.rarity].color}44`);
+            g.addColorStop(0, `${locked ? '#c77dff' : RARITY_META[c.rarity].color}44`);
             g.addColorStop(1, 'rgba(0,0,0,0)');
             x.fillStyle = g;
             x.fillRect(c.x - 20, c.y - 20, 40, 40);
@@ -4873,11 +6353,15 @@ export class TowerEngine {
           const key = c.opened ? 'chest_open' : c.isTrap ? 'chest_trap' : 'chest_closed';
           const sp = getSprite(key);
           if (sp) x.drawImage(sp, Math.round(c.x - 8 + jitterX), Math.round(c.y - 10), sp.width / SPRITE_HD_SCALE, sp.height / SPRITE_HD_SCALE);
+          if (locked) {
+            worldLabels.push({ x: c.x, y: c.y - 14, text: 'SEALED', size: 4.8, font: 'display', color: '#d79eff' });
+          }
         },
       });
     }
 
     for (const l of this.loot) {
+      if (l.x < visX0 || l.x > visX1 || l.y < visY0 || l.y > visY1) continue;
       if (!this.isTileExplored(l.x, l.y)) continue;
       drawList.push({
         y: l.y,
@@ -4898,6 +6382,7 @@ export class TowerEngine {
     }
 
     for (const en of this.enemies) {
+      if (en.x < visX0 || en.x > visX1 || en.y < visY0 || en.y > visY1) continue;
       if (!this.isTileExplored(en.x, en.y)) continue;
       drawList.push({
         y: en.y,
@@ -5350,9 +6835,9 @@ export class TowerEngine {
     const w = mc.width;
     const h = mc.height;
 
-    // Fast player-centered 16-bit local radar window (140x96 tiles) so 480x320 maps stay razor-fast & readable!
-    const winW = 140;
-    const winH = 96;
+    // Fast ImageData-backed local radar window (140x96 tiles) instead of 13,440 fillRect calls!
+    const winW = Math.min(140, GRID_W);
+    const winH = Math.min(96, GRID_H);
     const plTx = Math.floor(this.pl.x / TILE);
     const plTy = Math.floor(this.pl.y / TILE);
     const startTx = Math.max(0, Math.min(GRID_W - winW, plTx - Math.floor(winW / 2)));
@@ -5360,30 +6845,62 @@ export class TowerEngine {
     const sx = w / winW;
     const sy = h / winH;
 
-    mx.fillStyle = '#08070d';
-    mx.fillRect(0, 0, w, h);
+    if (!this.miniImgCanvas || this.miniImgCanvas.width !== winW || this.miniImgCanvas.height !== winH) {
+      const mcv = document.createElement('canvas');
+      mcv.width = winW;
+      mcv.height = winH;
+      this.miniImgCanvas = mcv;
+      this.miniImgCtx = mcv.getContext('2d');
+      this.miniImgData = this.miniImgCtx ? this.miniImgCtx.createImageData(winW, winH) : null;
+    }
 
-    for (let ty = startTy; ty < startTy + winH; ty++) {
-      const row = ty * GRID_W;
-      const py = Math.floor((ty - startTy) * sy);
-      for (let tx = startTx; tx < startTx + winW; tx++) {
-        const idx = row + tx;
-        if (!this.dungeon.generated[idx] || !this.dungeon.explored[idx]) continue;
-        const val = this.dungeon.grid[idx];
-        const isLive = this.dungeon.active[idx] === 1;
-        mx.fillStyle = isLive
-          ? val === 0
-            ? '#332d45'
-            : val === 2
-            ? '#806349'
-            : '#63597a'
-          : val === 0
-          ? '#1e1b28'
-          : val === 2
-          ? '#42352c'
-          : '#342e42';
-        mx.fillRect(Math.floor((tx - startTx) * sx), py, Math.ceil(sx), Math.ceil(sy));
+    if (this.miniImgCtx && this.miniImgData && this.miniImgCanvas) {
+      const data = this.miniImgData.data;
+      const gen = this.dungeon.generated;
+      const exp = this.dungeon.explored;
+      const act = this.dungeon.active;
+      const grid = this.dungeon.grid;
+      for (let ly = 0; ly < winH; ly++) {
+        const row = (startTy + ly) * GRID_W;
+        const dRow = ly * winW;
+        for (let lx = 0; lx < winW; lx++) {
+          const idx = row + startTx + lx;
+          const p = (dRow + lx) * 4;
+          if (!gen[idx] || !exp[idx]) {
+            data[p] = 8;
+            data[p + 1] = 7;
+            data[p + 2] = 13;
+            data[p + 3] = 255;
+            continue;
+          }
+          const val = grid[idx];
+          const isLive = act[idx] === 1;
+          if (isLive) {
+            if (val === 0) {
+              data[p] = 51; data[p + 1] = 45; data[p + 2] = 69;
+            } else if (val === 2) {
+              data[p] = 128; data[p + 1] = 99; data[p + 2] = 73;
+            } else {
+              data[p] = 99; data[p + 1] = 89; data[p + 2] = 122;
+            }
+          } else {
+            if (val === 0) {
+              data[p] = 30; data[p + 1] = 27; data[p + 2] = 40;
+            } else if (val === 2) {
+              data[p] = 66; data[p + 1] = 53; data[p + 2] = 44;
+            } else {
+              data[p] = 52; data[p + 1] = 46; data[p + 2] = 66;
+            }
+          }
+          data[p + 3] = 255;
+        }
       }
+      this.miniImgCtx.putImageData(this.miniImgData, 0, 0);
+      mx.imageSmoothingEnabled = false;
+      mx.drawImage(this.miniImgCanvas, 0, 0, w, h);
+    } else {
+      mx.fillStyle = '#08070d';
+      mx.fillRect(0, 0, w, h);
     }
 
     const inWin = (tx: number, ty: number) =>
@@ -5413,6 +6930,23 @@ export class TowerEngine {
       const ty = Math.floor(br.y / TILE);
       if (!inWin(tx, ty) || !this.dungeon.explored[ty * GRID_W + tx]) continue;
       mx.fillStyle = '#ff7b33';
+      mx.fillRect(Math.floor((tx - startTx) * sx) - 1, Math.floor((ty - startTy) * sy) - 1, 3, 3);
+    }
+
+    for (const cf of this.dungeon.campfires) {
+      const tx = Math.floor(cf.x / TILE);
+      const ty = Math.floor(cf.y / TILE);
+      if (!inWin(tx, ty) || !this.dungeon.explored[ty * GRID_W + tx]) continue;
+      mx.fillStyle = cf.isCheckpoint ? '#ffe88a' : '#ff9b42';
+      mx.fillRect(Math.floor((tx - startTx) * sx) - 1.5, Math.floor((ty - startTy) * sy) - 1.5, cf.isCheckpoint ? 5 : 4, cf.isCheckpoint ? 5 : 4);
+    }
+
+    for (const pz of this.dungeon.puzzles) {
+      if (pz.solved) continue;
+      const tx = Math.floor(pz.x / TILE);
+      const ty = Math.floor(pz.y / TILE);
+      if (!inWin(tx, ty) || !this.dungeon.explored[ty * GRID_W + tx]) continue;
+      mx.fillStyle = '#c77dff';
       mx.fillRect(Math.floor((tx - startTx) * sx) - 1, Math.floor((ty - startTy) * sy) - 1, 3, 3);
     }
 
@@ -5576,6 +7110,23 @@ export class TowerEngine {
       drawMarker(br.x, br.y, 5, '#ff7b33', '#2a1006');
     }
 
+    // Campfires (Safe Save Points)
+    for (const cf of this.dungeon.campfires) {
+      const tx = Math.floor(cf.x / TILE);
+      const ty = Math.floor(cf.y / TILE);
+      if (!exp[ty * GRID_W + tx]) continue;
+      drawMarker(cf.x, cf.y, cf.isCheckpoint ? 8.5 : 7, cf.isCheckpoint ? '#ffe88a' : '#ff9b42', '#331704');
+    }
+
+    // Unsolved Rune Seal Puzzles
+    for (const pz of this.dungeon.puzzles) {
+      if (pz.solved) continue;
+      const tx = Math.floor(pz.x / TILE);
+      const ty = Math.floor(pz.y / TILE);
+      if (!exp[ty * GRID_W + tx]) continue;
+      drawMarker(pz.x, pz.y, 6, '#c77dff', '#220933');
+    }
+
     // NPCs
     for (const npc of this.dungeon.npcs) {
       const tx = Math.floor(npc.x / TILE);
@@ -5681,37 +7232,52 @@ export class TowerEngine {
       !!this.dungeon &&
       this.floorCleared &&
       Math.hypot(this.pl.x - this.dungeon.stairsX, this.pl.y - this.dungeon.stairsY) < 42;
+    const campfireNearby =
+      !!this.dungeon &&
+      this.dungeon.campfires.some((c) => Math.hypot(this.pl.x - c.x, this.pl.y - c.y) < 46);
 
     const isGp = this.activeInputDevice === 'gamepad';
     const isPs = this.gamepad.connectedKind === 'playstation';
     let tutorialHint: string | null = null;
     if (this.floor === 1 && this.floorKills === 0) {
       tutorialHint = isGp
-        ? 'L-Stick Move · RT Attack · R-Stick Camera · A Grab/Interact · LT+RSB/LSB Zoom'
-        : 'Right-click to move & attack · Beware twitching chests · Space centers camera';
+        ? 'L-Stick Move · RT Attack · A Campfire / Interact · LT+RSB/LSB Zoom'
+        : 'Right-click move & attack · Rest & save at Campfires [E]';
     } else if (this.floor === 1 && this.floorKills > 0 && !this.floorCleared) {
       tutorialHint = isGp
-        ? `${isPs ? '□/△/○/R1' : 'X/Y/B/RB'} Abilities · ${isPs ? 'L1' : 'LB'} Flask · LT+D↓ Camera Lock · LT+D↑ Console`
-        : 'Q / W cast abilities · H drinks a flask · F1 toggles free camera & smooth edge pan';
+        ? `${isPs ? '□/△/○/R1' : 'X/Y/B/RB'} Abilities · ${isPs ? 'L1' : 'LB'} Flask · Watch for glowing traps!`
+        : 'Q / W cast abilities · H drinks flask · Step Rune Plates I → II → III to unlock Vaults';
     } else if (this.floor === 2 && this.floorKills === 0) {
       tutorialHint = isGp
         ? 'D→ Skills · D↓ Gear · D← Quests · D↑ Settings · Select/Share Full Map'
-        : 'New ability unlocked (E)! Spend Skill Points with K or manage loot with I.';
+        : 'New ability unlocked! Spend Skill Points with K or swap melee/ranged/shields in Gear (I).';
     } else if (SHOP_FLOORS.includes(this.floor) && merchantNearby) {
       tutorialHint = isGp
         ? 'Press A near Merchant to open shop, buy upgrades, heal, or sell loot.'
         : 'Open Merchant Shop to buy upgrades, heal, or sell loot dropped by enemies.';
     }
 
-    const cls = CLASSES[this.classId];
     const sock = getWeaponSocketModifiers(this.equipped.weapon);
     const affinity = getWeaponAffinity(this.classId, this.equipped.weapon);
     const combinedCostMult = Number((sock.abilityCostMult * affinity.costMult).toFixed(2));
-    const abilityMaxCooldowns = this.equippedAbilities.map((id) => {
+    const activeM = this.getWeaponMastery(this.activeWeaponTreeId);
+    const abilityMaxCooldowns = activeM.equippedAbilities.map((id) => {
       if (!id) return 0;
-      const ab = cls.abilities.find((a) => a.id === id);
+      const ab = getAbilityDef(id);
       return ab ? ab.cooldown * (1 - stats.cdr) * sock.abilityCdMult : 0;
     });
+    const masterySnapshot = {} as Record<WeaponTreeId, WeaponMasteryState>;
+    for (const tid of ALL_WEAPON_TREE_IDS) {
+      const wm = this.getWeaponMastery(tid);
+      masterySnapshot[tid] = {
+        level: wm.level,
+        xp: wm.xp,
+        points: wm.points,
+        ranks: { ...wm.ranks },
+        unlockedAbilities: [...wm.unlockedAbilities],
+        equippedAbilities: [...wm.equippedAbilities],
+      };
+    }
 
     this.onSnapshot({
       mode: this.mode,
@@ -5726,6 +7292,10 @@ export class TowerEngine {
       hasMerchant: SHOP_FLOORS.includes(this.floor),
       merchantNearby,
       stairsNearby,
+      campfireNearby,
+      hasCheckpoint: Boolean(this.checkpoint || this.savedAtCampFloor !== null),
+      checkpointFloor: this.checkpoint?.floor ?? this.savedAtCampFloor,
+      campfirePrompt: this.campfirePrompt,
       hp: Math.round(this.pl.hp),
       maxHp: stats.maxHp,
       mana: Math.round(this.pl.mana),
@@ -5735,13 +7305,23 @@ export class TowerEngine {
       level: this.pl.level,
       gold: this.pl.gold,
       potions: this.pl.potions,
-      skillPoints: this.pl.skillPoints,
+      skillPoints: activeM.points,
+      statPoints: this.statPoints,
+      allocatedStats: { ...this.allocatedStats },
+      activeWeaponTreeId: this.activeWeaponTreeId,
+      activeWeaponMastery: {
+        level: activeM.level,
+        xp: activeM.xp,
+        xpToNext: weaponMasteryXpToNext(activeM.level),
+        points: activeM.points,
+      },
+      weaponMastery: masterySnapshot,
       stats,
       equipped: { ...this.equipped },
       inventory: [...this.inventory],
-      skillRanks: { ...this.skillRanks },
-      unlockedAbilities: [...this.unlockedAbilities],
-      equippedAbilities: [...this.equippedAbilities],
+      skillRanks: { ...activeM.ranks },
+      unlockedAbilities: [...activeM.unlockedAbilities],
+      equippedAbilities: [...activeM.equippedAbilities],
       abilityCooldowns: [...this.abilityCooldowns],
       abilityMaxCooldowns,
       weaponAbilityMult: sock.abilityDmgMult,
@@ -5750,6 +7330,8 @@ export class TowerEngine {
       weaponElement: sock.element,
       weaponAffinityStatus: affinity.status,
       weaponAffinityLabel: affinity.label,
+      combatStyle: getEffectiveCombatMode(this.classId, this.equipped),
+      offhandLockedByHeavyShield: isHeavyShield(this.equipped.weapon),
       dualWielding: isDualWielding(this.equipped),
       shieldBashActive: isShieldBashActive(this.equipped),
       companion: (() => {
@@ -5785,6 +7367,7 @@ export class TowerEngine {
       gamepadKind: this.gamepad.connectedKind,
       activeInputDevice: this.activeInputDevice,
       floorSummary: this.floorSummary,
+      loadingState: this.loadingState,
       settings: { ...this.settings, bindings: { ...this.settings.bindings } },
       activeResolution: { width: this.canvasW, height: this.canvasH },
     });

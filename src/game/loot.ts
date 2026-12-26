@@ -1,7 +1,18 @@
-import { CLASSES, DIFFICULTY_MODS, ELEMENT_META, RARITY_META, SKILL_TREES } from './constants';
+import {
+  CLASSES,
+  DIFFICULTY_MODS,
+  ELEMENT_META,
+  RARITY_META,
+  STAT_ALLOC_KEYS,
+  STAT_ALLOC_META,
+  WEAPON_TREES,
+  getWeaponTreeId,
+} from './constants';
+import type { StatAllocKey, WeaponTreeId } from './types';
 import type {
   ArmorType,
   ClassId,
+  CombatStyle,
   CompanionKind,
   ComputedStats,
   DifficultyId,
@@ -49,7 +60,7 @@ export const GEAR_CLASS_META: Record<GearClass, { label: string; color: string; 
   twohanded: { label: 'Two-Handed', color: '#f0a65a', desc: 'Occupies both hands for heavy reach or cleave.' },
   light: { label: 'Light', color: '#7be09f', desc: 'Agile frame; light shields can bash in main hand.' },
   medium: { label: 'Medium', color: '#7cc4fa', desc: 'Balanced mobility and reliable plating.' },
-  heavy: { label: 'Heavy', color: '#e08972', desc: 'Thick defense at modest weight.' },
+  heavy: { label: 'Heavy', color: '#e08972', desc: 'Thick defense; heavy shields equip in either hand (locks off-hand if main hand).' },
 };
 
 export const COMPANION_META: Record<CompanionKind, { name: string; role: string; accent: string; desc: string }> = {
@@ -106,14 +117,20 @@ const SLOT_BASES: Record<EquipSlot, SlotBaseSpec[]> = {
     { name: 'Flanged Mace', spriteKey: 'item_mace', affinity: 'warrior', weaponType: 'mace', gearClass: 'heavy', armorPierce: 0.25, stunChance: 0.22, traits: ['Heavy', 'Armor Pierce 25%', 'Stun 22%'] },
     { name: 'Twin Dagger', spriteKey: 'item_dagger', affinity: 'rogue', weaponType: 'dagger', gearClass: 'light', bleedChance: 0.2, traits: ['Light', 'Crit Surge', 'Bleed 20%'] },
     { name: 'Stiletto', spriteKey: 'item_dagger', affinity: 'rogue', weaponType: 'dagger', gearClass: 'light', armorPierce: 0.22, traits: ['Light', 'Armor Pierce 22%', 'Rapid'] },
-    // Arcane
-    { name: 'Arcane Staff', spriteKey: 'item_staff', affinity: 'mage', weaponType: 'staff', gearClass: 'twohanded', attackRangeBonus: 10, traits: ['Two-Handed', 'Spell Conduit'] },
-    { name: 'Ashen Rod', spriteKey: 'item_staff', affinity: 'mage', weaponType: 'staff', gearClass: 'onehanded', traits: ['One-Handed', 'Focus Cast'] },
+    // Ranged (Spells & Bows/Crossbows — turns ANY class into ranged!)
+    { name: 'Arcane Staff', spriteKey: 'item_staff', affinity: 'mage', weaponType: 'staff', gearClass: 'twohanded', attackRangeBonus: 12, traits: ['Two-Handed', 'Ranged Spell Conduit'] },
+    { name: 'Ashen Rod', spriteKey: 'item_staff', affinity: 'mage', weaponType: 'staff', gearClass: 'onehanded', traits: ['One-Handed', 'Ranged Focus Cast'] },
+    { name: 'Runed Wand', spriteKey: 'item_wand', affinity: 'mage', weaponType: 'wand', gearClass: 'light', traits: ['Ranged Wand', 'Quick Bolts'] },
+    { name: 'Ashwood Shortbow', spriteKey: 'item_bow', weaponType: 'bow', gearClass: 'light', attackRangeBonus: 16, traits: ['Ranged Bow', 'Fast Volley'] },
+    { name: 'Recurve Longbow', spriteKey: 'item_bow', weaponType: 'bow', gearClass: 'twohanded', attackRangeBonus: 28, armorPierce: 0.18, traits: ['Two-Handed', 'Ranged Longbow', 'Armor Pierce 18%'] },
+    { name: 'War Crossbow', spriteKey: 'item_crossbow', weaponType: 'crossbow', gearClass: 'twohanded', attackRangeBonus: 24, armorPierce: 0.3, traits: ['Two-Handed', 'Ranged Crossbow', 'Heavy Bolt'] },
     // Light Shield usable as a main-hand bashing weapon!
     { name: 'Round Shield', spriteKey: 'item_round_shield', weaponType: 'shield', gearClass: 'light', isLightShield: true, stunChance: 0.26, traits: ['Light Shield', 'Main-Hand Bash', 'Stun 26%'] },
   ],
   offhand: [
-    { name: 'Tower Shield', spriteKey: 'item_shield', affinity: 'warrior', weaponType: 'shield', gearClass: 'heavy', traits: ['Heavy Block', '+Armor'] },
+    { name: 'Tower Shield', spriteKey: 'item_shield', weaponType: 'shield', gearClass: 'heavy', stunChance: 0.28, cleave: true, traits: ['Heavy Shield', 'Equip Both Hands', 'Main-Hand locks Off-Hand', 'Bash Stun 28%'] },
+    { name: 'Bastion Greatshield', spriteKey: 'item_shield', weaponType: 'shield', gearClass: 'heavy', stunChance: 0.32, cleave: true, traits: ['Heavy Shield', 'Equip Both Hands', 'Main-Hand locks Off-Hand', 'Crushing Bash'] },
+    { name: 'Obsidian Bulwark', spriteKey: 'item_shield', weaponType: 'shield', gearClass: 'heavy', stunChance: 0.3, cleave: true, traits: ['Heavy Shield', 'Equip Both Hands', 'Main-Hand locks Off-Hand'] },
     { name: 'Square Shield', spriteKey: 'item_square_shield', affinity: 'warrior', weaponType: 'shield', gearClass: 'medium', traits: ['Wall Guard', 'Brace'] },
     { name: 'Round Shield', spriteKey: 'item_round_shield', weaponType: 'shield', gearClass: 'light', isLightShield: true, stunChance: 0.26, traits: ['Light Shield', 'Main-Hand Bash', 'Stun 26%'] },
     { name: 'Buckler', spriteKey: 'item_round_shield', weaponType: 'shield', gearClass: 'light', isLightShield: true, stunChance: 0.2, traits: ['Light Shield', 'Main-Hand Bash', 'Parry'] },
@@ -137,6 +154,13 @@ const SLOT_BASES: Record<EquipSlot, SlotBaseSpec[]> = {
     { name: 'Iron Visor', spriteKey: 'item_helmet', affinity: 'warrior', gearClass: 'heavy', traits: ['Heavy Guard'] },
     { name: 'Cowl of Ash', spriteKey: 'item_helmet', affinity: 'mage', gearClass: 'light', traits: ['Light Focus'] },
     { name: 'Shadow Hood', spriteKey: 'item_helmet', affinity: 'rogue', gearClass: 'light', traits: ['Light Stealth'] },
+  ],
+  boots: [
+    { name: 'Leather Striders', spriteKey: 'item_boots', affinity: 'rogue', gearClass: 'light', traits: ['Light Footwear', 'Swift Step'] },
+    { name: 'Traveller Boots', spriteKey: 'item_boots', gearClass: 'light', traits: ['Light Footwear', 'Nimble Stride'] },
+    { name: 'Arcane Slippers', spriteKey: 'item_boots', affinity: 'mage', gearClass: 'light', traits: ['Light Footwear', 'Energy Flow'] },
+    { name: 'Iron Greaves', spriteKey: 'item_greaves', affinity: 'warrior', gearClass: 'medium', traits: ['Medium Greaves', 'Sturdy Guard'] },
+    { name: 'War Sabatons', spriteKey: 'item_greaves', affinity: 'warrior', gearClass: 'heavy', traits: ['Heavy Sabatons', 'Iron Footing'] },
   ],
   ring: [
     { name: 'Signet Ring', spriteKey: 'item_ring' },
@@ -336,7 +360,7 @@ export function generateItem(
   difficulty: DifficultyId,
   opts?: { slot?: EquipSlot; rarity?: Rarity; classHint?: ClassId; spriteKey?: string; customName?: string; element?: ElementType }
 ): Item {
-  const slots: EquipSlot[] = ['weapon', 'offhand', 'armor', 'helmet', 'ring', 'amulet'];
+  const slots: EquipSlot[] = ['weapon', 'offhand', 'armor', 'helmet', 'boots', 'ring', 'amulet'];
   const slot = opts?.slot ?? pick(slots);
   const rarity = opts?.rarity ?? rollRarity(floor, difficulty);
   const mult = RARITY_META[rarity].mult;
@@ -363,8 +387,24 @@ export function generateItem(
     switch (base.weaponType) {
       case 'staff':
         stats.spellPower = Math.max(2, Math.round((base.gearClass === 'twohanded' ? 8.2 : 6.4) * scale));
-        stats.damage = Math.max(1, Math.round(2.5 * scale));
+        stats.damage = Math.max(2, Math.round(3.6 * scale));
         stats.maxMana = Math.round((base.gearClass === 'twohanded' ? 18 : 11) * scale);
+        break;
+      case 'wand':
+        stats.spellPower = Math.max(2, Math.round(5.8 * scale));
+        stats.damage = Math.max(2, Math.round(3.2 * scale));
+        stats.attackSpeed = Number(Math.min(0.45, 0.1 + 0.04 * mult).toFixed(2));
+        stats.maxMana = Math.round(12 * scale);
+        break;
+      case 'bow':
+        stats.damage = Math.max(3, Math.round((base.gearClass === 'twohanded' ? 8.4 : 6.5) * scale));
+        stats.critChance = Number(Math.min(0.32, 0.04 + 0.022 * mult).toFixed(2));
+        stats.attackSpeed = base.gearClass === 'twohanded' ? 0.02 : Number(Math.min(0.4, 0.08 + 0.04 * mult).toFixed(2));
+        break;
+      case 'crossbow':
+        stats.damage = Math.max(5, Math.round(9.8 * scale));
+        stats.critChance = Number(Math.min(0.3, 0.05 + 0.02 * mult).toFixed(2));
+        stats.attackSpeed = -0.06;
         break;
       case 'dagger':
         stats.damage = Math.max(2, Math.round(5.4 * scale));
@@ -401,7 +441,7 @@ export function generateItem(
         stats.attackSpeed = -0.08;
         break;
       case 'shield':
-        // Light shield rolled in main hand acts as an offensive bash shield!
+        // Shield rolled in main hand acts as an offensive bash weapon!
         stats.damage = Math.max(3, Math.round(5.6 * scale));
         stats.armor = Math.max(2, Math.round(3.6 * scale));
         stats.maxHp = Math.round(16 * scale);
@@ -413,10 +453,13 @@ export function generateItem(
     }
   } else if (slot === 'offhand') {
     if (base.weaponType === 'shield') {
-      const heavyBonus = base.gearClass === 'heavy' ? 1.4 : base.gearClass === 'medium' ? 1.15 : 0.85;
+      const heavyBonus = base.gearClass === 'heavy' ? 1.45 : base.gearClass === 'medium' ? 1.15 : 0.85;
       stats.armor = Math.max(2, Math.round(4.2 * scale * heavyBonus));
       stats.maxHp = Math.round(18 * scale * heavyBonus);
-      if (base.isLightShield) {
+      if (base.gearClass === 'heavy') {
+        stats.damage = Math.max(3, Math.round(5.4 * scale));
+        stats.attackSpeed = -0.06;
+      } else if (base.isLightShield) {
         stats.damage = Math.max(1, Math.round(2.4 * scale));
         stats.moveSpeed = Math.round(4 * mult);
       }
@@ -478,6 +521,18 @@ export function generateItem(
     stats.maxHp = Math.round(14 * scale);
     stats.armor = Math.max(1, Math.round(2.5 * scale));
     if (rarity !== 'common') stats.maxMana = Math.round(10 * scale);
+  } else if (slot === 'boots') {
+    if (base.spriteKey === 'item_greaves') {
+      stats.armor = Math.max(2, Math.round(3.1 * scale));
+      stats.maxHp = Math.round(15 * scale);
+      stats.moveSpeed = Math.round(4 + 1.5 * mult);
+    } else {
+      stats.moveSpeed = Math.round(7 + 3 * mult);
+      stats.armor = Math.max(1, Math.round(1.6 * scale));
+      stats.dodge = Number(Math.min(0.14, 0.02 + 0.015 * mult).toFixed(2));
+      stats.maxHp = Math.round(8 * scale);
+      if (base.affinity === 'mage') stats.maxMana = Math.round(9 * scale);
+    }
   } else if (slot === 'ring') {
     stats.critChance = Number(Math.min(0.22, 0.025 * mult).toFixed(2));
     stats.damage = Math.round(2 * scale);
@@ -567,63 +622,94 @@ export function createStarterEquipment(classId: ClassId): Partial<Record<EquipSl
     return {
       weapon: {
         id: uid('start'),
-        name: 'Recruit’s Longsword',
+        name: 'Chipped Recruit Sword',
         slot: 'weapon',
         rarity: 'common',
         level: 1,
         upgradeLevel: 0,
         spriteKey: 'item_sword',
-        stats: { damage: 6, maxHp: 12 },
-        value: 15,
+        stats: { damage: 3, maxHp: 4 },
+        value: 8,
         classAffinity: 'warrior',
-        flavor: 'Standard steel issued at the gate.',
+        flavor: 'Notched iron issued to expendable recruits.',
         weaponType: 'sword',
         gearClass: 'onehanded',
-        condition: 'worn',
+        condition: 'cracked',
         isSword: true,
         cleave: true,
         traits: ['Sword · Dual-Wield', 'Balanced Arc'],
-        maxSockets: 2,
+        maxSockets: 1,
         sockets: [
-          createElementalSocket('fire', 'common'),
-          { slotIndex: 1, kind: 'passive', filled: false, label: 'Empty Hero Socket', effectDesc: 'Socket a rune in Inventory to activate', color: '#575266' },
+          { slotIndex: 0, kind: 'elemental', filled: false, label: 'Empty Element Socket', effectDesc: 'Socket a rune in Inventory to activate', color: '#575266' },
         ],
       },
       offhand: {
         id: uid('start'),
-        name: 'Battered Round Shield',
+        name: 'Splintered Buckler',
         slot: 'offhand',
         rarity: 'common',
         level: 1,
         upgradeLevel: 0,
         spriteKey: 'item_round_shield',
-        stats: { armor: 3, maxHp: 12, damage: 2 },
-        value: 12,
+        stats: { armor: 1, maxHp: 4, damage: 1 },
+        value: 7,
         classAffinity: 'warrior',
-        flavor: 'Dented by earlier descents. Light enough to bash.',
+        flavor: 'Cracked oak planks held together by a single iron rim.',
         weaponType: 'shield',
         gearClass: 'light',
-        condition: 'worn',
+        condition: 'cracked',
         isLightShield: true,
-        stunChance: 0.22,
-        traits: ['Light Shield', 'Main-Hand Bash', 'Stun 22%'],
+        stunChance: 0.16,
+        traits: ['Light Shield', 'Main-Hand Bash'],
       },
       armor: {
         id: uid('start'),
-        name: 'Worn Chainmail',
+        name: 'Dented Chain Shirt',
         slot: 'armor',
         rarity: 'common',
         level: 1,
         upgradeLevel: 0,
         spriteKey: 'item_chainmail',
-        stats: { armor: 4, maxHp: 18 },
-        value: 16,
+        stats: { armor: 1, maxHp: 6 },
+        value: 9,
         classAffinity: 'warrior',
-        flavor: 'Linked iron rings over padded linen.',
+        flavor: 'Rusted links missing half their rivets.',
         armorType: 'chainmail',
         gearClass: 'medium',
+        condition: 'cracked',
+        traits: ['Medium Armor'],
+      },
+      helmet: {
+        id: uid('start'),
+        name: 'Battered Iron Cap',
+        slot: 'helmet',
+        rarity: 'common',
+        level: 1,
+        upgradeLevel: 0,
+        spriteKey: 'item_helmet',
+        stats: { armor: 1, maxHp: 3 },
+        value: 7,
+        classAffinity: 'warrior',
+        flavor: 'Dented steel skullcap.',
+        gearClass: 'medium',
+        condition: 'cracked',
+        traits: ['Medium Guard'],
+      },
+      boots: {
+        id: uid('start'),
+        name: 'Worn Soldier Greaves',
+        slot: 'boots',
+        rarity: 'common',
+        level: 1,
+        upgradeLevel: 0,
+        spriteKey: 'item_greaves',
+        stats: { armor: 1, moveSpeed: 3 },
+        value: 7,
+        classAffinity: 'warrior',
+        flavor: 'Scuffed straps with thin iron plates.',
+        gearClass: 'medium',
         condition: 'worn',
-        traits: ['Medium Armor', 'Slash Guard'],
+        traits: ['Medium Greaves'],
       },
     };
   }
@@ -631,85 +717,147 @@ export function createStarterEquipment(classId: ClassId): Partial<Record<EquipSl
     return {
       weapon: {
         id: uid('start'),
-        name: 'Apprentice Staff',
+        name: 'Cracked Ash Twig',
         slot: 'weapon',
         rarity: 'common',
         level: 1,
         upgradeLevel: 0,
         spriteKey: 'item_staff',
-        stats: { spellPower: 7, maxMana: 20 },
-        value: 15,
+        stats: { spellPower: 3, maxMana: 8 },
+        value: 8,
         classAffinity: 'mage',
-        flavor: 'Humid oak crowned with cracked quartz.',
+        flavor: 'Barely holds a single spark.',
         weaponType: 'staff',
         gearClass: 'twohanded',
-        condition: 'worn',
+        condition: 'cracked',
         traits: ['Two-Handed', 'Spell Conduit'],
-        maxSockets: 2,
+        maxSockets: 1,
         sockets: [
-          createElementalSocket('frost', 'common'),
-          { slotIndex: 1, kind: 'passive', filled: false, label: 'Empty Hero Socket', effectDesc: 'Socket a rune in Inventory to activate', color: '#575266' },
+          { slotIndex: 0, kind: 'elemental', filled: false, label: 'Empty Element Socket', effectDesc: 'Socket a rune in Inventory to activate', color: '#575266' },
         ],
       },
       armor: {
         id: uid('start'),
-        name: 'Initiate Silk Vestment',
+        name: 'Tattered Apprentice Robe',
         slot: 'armor',
         rarity: 'common',
         level: 1,
         upgradeLevel: 0,
         spriteKey: 'item_silk',
-        stats: { armor: 2, maxHp: 12, maxMana: 16, spellPower: 2 },
-        value: 15,
+        stats: { armor: 1, maxHp: 4, maxMana: 6, spellPower: 1 },
+        value: 8,
         classAffinity: 'mage',
-        flavor: 'Blue cloth woven with faint warding threads.',
+        flavor: 'Threadbare linen stained with soot.',
         armorType: 'silk',
         gearClass: 'light',
+        condition: 'cracked',
+        traits: ['Light Armor'],
+      },
+      helmet: {
+        id: uid('start'),
+        name: 'Frayed Pointed Hat',
+        slot: 'helmet',
+        rarity: 'common',
+        level: 1,
+        upgradeLevel: 0,
+        spriteKey: 'item_helmet',
+        stats: { armor: 1, maxMana: 5 },
+        value: 6,
+        classAffinity: 'mage',
+        flavor: 'A moth-eaten brim.',
+        gearClass: 'light',
         condition: 'worn',
-        traits: ['Light Armor', 'Arcane Flow'],
+        traits: ['Light Focus'],
+      },
+      boots: {
+        id: uid('start'),
+        name: 'Thin Cloth Slippers',
+        slot: 'boots',
+        rarity: 'common',
+        level: 1,
+        upgradeLevel: 0,
+        spriteKey: 'item_boots',
+        stats: { moveSpeed: 4, maxMana: 4 },
+        value: 6,
+        classAffinity: 'mage',
+        flavor: 'Soft soles offering scant protection.',
+        gearClass: 'light',
+        condition: 'worn',
+        traits: ['Light Footwear'],
       },
     };
   }
   return {
     weapon: {
       id: uid('start'),
-      name: 'Rustbound Dagger',
+      name: 'Notched Iron Shiv',
       slot: 'weapon',
       rarity: 'common',
       level: 1,
       upgradeLevel: 0,
       spriteKey: 'item_dagger',
-      stats: { damage: 5, critChance: 0.05, attackSpeed: 0.1 },
-      value: 15,
+      stats: { damage: 2, critChance: 0.03, attackSpeed: 0.04 },
+      value: 8,
       classAffinity: 'rogue',
-      flavor: 'Quick, silent, and sharp enough.',
+      flavor: 'Dull iron chipped from too many locks.',
       weaponType: 'dagger',
       gearClass: 'light',
-      condition: 'worn',
-      bleedChance: 0.18,
-      traits: ['Light', 'Crit Surge', 'Bleed 18%'],
-      maxSockets: 2,
+      condition: 'cracked',
+      bleedChance: 0.14,
+      traits: ['Light', 'Bleed 14%'],
+      maxSockets: 1,
       sockets: [
-        createElementalSocket('venom', 'common'),
-        { slotIndex: 1, kind: 'passive', filled: false, label: 'Empty Hero Socket', effectDesc: 'Socket a rune in Inventory to activate', color: '#575266' },
+        { slotIndex: 0, kind: 'elemental', filled: false, label: 'Empty Element Socket', effectDesc: 'Socket a rune in Inventory to activate', color: '#575266' },
       ],
     },
     armor: {
       id: uid('start'),
-      name: 'Scout Leather Tunic',
+      name: 'Patched Hide Jerkin',
       slot: 'armor',
       rarity: 'common',
       level: 1,
       upgradeLevel: 0,
       spriteKey: 'item_leather',
-      stats: { armor: 3, maxHp: 14, dodge: 0.04, moveSpeed: 6 },
-      value: 15,
+      stats: { armor: 1, maxHp: 5, dodge: 0.02, moveSpeed: 3 },
+      value: 8,
       classAffinity: 'rogue',
-      flavor: 'Supple cured hide built for quiet steps.',
+      flavor: 'Stiff scraped hide stitched in haste.',
       armorType: 'leather',
       gearClass: 'light',
+      condition: 'cracked',
+      traits: ['Light Armor'],
+    },
+    helmet: {
+      id: uid('start'),
+      name: 'Torn Shadow Cowl',
+      slot: 'helmet',
+      rarity: 'common',
+      level: 1,
+      upgradeLevel: 0,
+      spriteKey: 'item_helmet',
+      stats: { armor: 1, dodge: 0.02 },
+      value: 6,
+      classAffinity: 'rogue',
+      flavor: 'Frayed cloth hood.',
+      gearClass: 'light',
       condition: 'worn',
-      traits: ['Light Armor', 'Agile Dodge'],
+      traits: ['Light Stealth'],
+    },
+    boots: {
+      id: uid('start'),
+      name: 'Scuffed Softboots',
+      slot: 'boots',
+      rarity: 'common',
+      level: 1,
+      upgradeLevel: 0,
+      spriteKey: 'item_boots',
+      stats: { moveSpeed: 5, dodge: 0.02 },
+      value: 7,
+      classAffinity: 'rogue',
+      flavor: 'Worn-thin leather soles.',
+      gearClass: 'light',
+      condition: 'worn',
+      traits: ['Light Footwear'],
     },
   };
 }
@@ -802,15 +950,63 @@ export function isDualWielding(equipped: Partial<Record<EquipSlot, Item>>): bool
   return mainSword && offSword;
 }
 
+export function isHeavyShield(item?: Item | null): boolean {
+  if (!item) return false;
+  return item.weaponType === 'shield' && item.gearClass === 'heavy';
+}
+
+export function isRangedWeapon(item?: Item | null): boolean {
+  if (!item) return false;
+  return (
+    item.weaponType === 'staff' ||
+    item.weaponType === 'wand' ||
+    item.weaponType === 'bow' ||
+    item.weaponType === 'crossbow'
+  );
+}
+
+export function getEffectiveCombatMode(
+  _classId: ClassId,
+  equipped: Partial<Record<EquipSlot, Item>>
+): CombatStyle {
+  const main = equipped.weapon;
+  if (!main) return 'unarmed';
+  if (main.weaponType === 'shield') return 'shield_bash';
+  if (isRangedWeapon(main)) return 'ranged';
+  return 'melee';
+}
+
+export function canEquipInSlot(item: Item, targetSlot: EquipSlot): boolean {
+  if (item.slot === targetSlot) return true;
+  if (
+    item.slot === 'weapon' &&
+    targetSlot === 'offhand' &&
+    item.gearClass !== 'twohanded' &&
+    (item.isSword || item.weaponType === 'sword' || item.weaponType === 'sabre' || item.weaponType === 'falchion')
+  ) {
+    return true;
+  }
+  if (
+    targetSlot === 'weapon' &&
+    (item.isLightShield || item.weaponType === 'shield')
+  ) {
+    // Both light shields and heavy shields can be wielded in the main hand!
+    return true;
+  }
+  if (
+    targetSlot === 'weapon' &&
+    item.slot === 'offhand' &&
+    (item.isSword || item.weaponType === 'sword' || item.weaponType === 'sabre' || item.weaponType === 'falchion')
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function isShieldBashActive(equipped: Partial<Record<EquipSlot, Item>>): boolean {
   const main = equipped.weapon;
   if (!main) return false;
-  const isLight =
-    main.isLightShield ||
-    (main.weaponType === 'shield' && main.gearClass === 'light') ||
-    main.spriteKey === 'item_round_shield';
-  const offIsShield = equipped.offhand?.weaponType === 'shield' || equipped.offhand?.spriteKey?.includes('shield');
-  return isLight && !offIsShield;
+  return main.weaponType === 'shield' || !!main.isLightShield;
 }
 
 export function getWeaponAffinity(
@@ -826,7 +1022,26 @@ export function getWeaponAffinity(
   color: string;
 } {
   if (!weapon) {
-    return { status: 'neutral', dmgMult: 1, atkSpdMult: 1, critDelta: 0, costMult: 1, label: 'Unarmed', color: '#9ca3af' };
+    return {
+      status: 'neutral',
+      dmgMult: 1,
+      atkSpdMult: 1.18,
+      critDelta: 0.04,
+      costMult: 1,
+      label: 'Unarmed Fists (Fast Melee Punch)',
+      color: '#f2c86b',
+    };
+  }
+  if (isHeavyShield(weapon)) {
+    return {
+      status: 'matched',
+      dmgMult: 1.1,
+      atkSpdMult: 0.96,
+      critDelta: 0.02,
+      costMult: 1,
+      label: 'Heavy Shield Main-Hand Bash (Off-hand locked)',
+      color: '#e08972',
+    };
   }
   if (weapon.isLightShield || weapon.weaponType === 'shield') {
     return {
@@ -837,6 +1052,17 @@ export function getWeaponAffinity(
       costMult: 1,
       label: 'Shield Bash Stance (+5% DMG, Stun Strike)',
       color: '#f2c86b',
+    };
+  }
+  if (weapon.weaponType === 'bow' || weapon.weaponType === 'crossbow') {
+    return {
+      status: 'matched',
+      dmgMult: 1.1,
+      atkSpdMult: 1.05,
+      critDelta: 0.04,
+      costMult: 1,
+      label: 'Ranged Marksman Weapon (+10% DMG, +4% Crit)',
+      color: '#7be09f',
     };
   }
   let targetClass: ClassId | undefined = weapon.classAffinity;
@@ -850,7 +1076,7 @@ export function getWeaponAffinity(
       weapon.spriteKey === 'item_falchion'
     ) {
       targetClass = 'warrior';
-    } else if (weapon.spriteKey === 'item_staff') targetClass = 'mage';
+    } else if (weapon.spriteKey === 'item_staff' || weapon.spriteKey === 'item_wand') targetClass = 'mage';
     else if (weapon.spriteKey === 'item_dagger' || weapon.spriteKey === 'item_sabre') targetClass = 'rogue';
   }
   if (!targetClass) {
@@ -867,14 +1093,15 @@ export function getWeaponAffinity(
       color: '#5ec97e',
     };
   }
+  const switchedTo = isRangedWeapon(weapon) ? 'Ranged Attack Mode' : 'Melee Attack Mode';
   return {
-    status: 'mismatched',
-    dmgMult: 0.78,
-    atkSpdMult: 0.85,
-    critDelta: -0.08,
-    costMult: 1.1,
-    label: `Cross-Class Penalty (-22% DMG, -15% Spd, -8% Crit, +10% Energy)`,
-    color: '#ff6b6b',
+    status: 'neutral',
+    dmgMult: 0.96,
+    atkSpdMult: 1.0,
+    critDelta: 0,
+    costMult: 1,
+    label: `Cross-Class Style · ${switchedTo}`,
+    color: '#72d4ff',
   };
 }
 
@@ -883,23 +1110,33 @@ export function computePlayerStats(
   level: number,
   equipped: Partial<Record<EquipSlot, Item>>,
   skillRanks: Record<string, number>,
-  buffs?: { warCry: number; smokeVeil: number }
+  buffs?: { warCry: number; smokeVeil: number },
+  allocatedStats?: Partial<Record<StatAllocKey, number>>,
+  activeWeaponTreeId?: WeaponTreeId
 ): ComputedStats {
   const cls = CLASSES[classId];
   const stats: ComputedStats = {
-    maxHp: cls.baseHp + (level - 1) * 14,
-    maxMana: cls.baseMana + (level - 1) * 9,
-    damage: cls.baseDamage + (level - 1) * 2,
-    spellPower: cls.baseSpellPower + (level - 1) * 2,
-    armor: cls.baseArmor + (level - 1) * 1,
+    maxHp: cls.baseHp + (level - 1) * 6,
+    maxMana: cls.baseMana + (level - 1) * 4,
+    damage: cls.baseDamage + (level - 1) * 0.8,
+    spellPower: cls.baseSpellPower + (level - 1) * 0.8,
+    armor: cls.baseArmor + Math.floor((level - 1) * 0.4),
     critChance: cls.baseCrit,
     attackSpeed: cls.baseAttackSpeed,
     moveSpeed: cls.baseMoveSpeed,
     lifesteal: 0,
-    manaRegen: classId === 'mage' ? 8 : 5,
+    manaRegen: classId === 'mage' ? 6 : 4,
     cdr: 0,
-    dodge: classId === 'rogue' ? 0.08 : 0,
+    dodge: classId === 'rogue' ? 0.05 : 0,
   };
+
+  // Level-up core attribute allocations (Patch 0.06)
+  if (allocatedStats) {
+    for (const k of STAT_ALLOC_KEYS) {
+      const pts = allocatedStats[k] ?? 0;
+      if (pts > 0) addStatBlock(stats, STAT_ALLOC_META[k].stats, pts);
+    }
+  }
 
   for (const item of Object.values(equipped)) {
     if (!item) continue;
@@ -911,7 +1148,10 @@ export function computePlayerStats(
     }
   }
 
-  for (const node of SKILL_TREES[classId]) {
+  // Active weapon skill web passives (Patch 0.06)
+  const treeId = activeWeaponTreeId ?? getWeaponTreeId(equipped.weapon);
+  const treeNodes = WEAPON_TREES[treeId]?.tree.nodes ?? [];
+  for (const node of treeNodes) {
     const rank = skillRanks[node.id] ?? 0;
     if (rank > 0) addStatBlock(stats, node.statsPerRank, rank);
   }
@@ -921,6 +1161,15 @@ export function computePlayerStats(
   stats.spellPower *= affinity.dmgMult;
   stats.attackSpeed *= affinity.atkSpdMult;
   stats.critChance += affinity.critDelta;
+
+  if (!equipped.weapon) {
+    // Unarmed fists: scrappy melee strikes scaling modestly with level
+    stats.damage = Math.max(4, stats.damage * 0.65 + level * 0.9);
+    stats.moveSpeed += 5;
+  } else if (isHeavyShield(equipped.weapon)) {
+    // Heavy shield wielded in main hand converts part of armor into crushing bash damage!
+    stats.damage += Math.round(stats.armor * 0.45);
+  }
 
   if (isDualWielding(equipped)) {
     stats.attackSpeed *= 1.22;
@@ -958,10 +1207,10 @@ export function generateShopStock(floor: number, difficulty: DifficultyId, class
     { id: uid('shop'), kind: 'heal', name: 'Sanctuary Rest', description: 'Fully restore HP and Energy immediately.', cost: Math.round(28 + floor * 6), sold: false, spriteKey: 'loot_potion' },
     { id: uid('shop'), kind: 'potion', name: 'Crimson Flask (x2)', description: 'Adds 2 healing potions to your belt.', cost: Math.round(35 + floor * 6), sold: false, spriteKey: 'loot_potion' },
     { id: uid('shop'), kind: 'weapon_upgrade', name: 'Whetstone Rite', description: 'Sharpen your equipped weapon (+1 Upgrade Tier).', cost: Math.round(55 + floor * 14), sold: false, spriteKey: 'item_sword' },
-    { id: uid('shop'), kind: 'skill_tome', name: 'Tome of Echoes', description: 'Grants +1 Skill Point for your skill tree.', cost: Math.round(95 + floor * 16), sold: false, spriteKey: 'item_amulet' },
+    { id: uid('shop'), kind: 'skill_tome', name: 'Mastery Codex', description: 'Grants +1 Weapon Mastery Point for your equipped weapon.', cost: Math.round(95 + floor * 16), sold: false, spriteKey: 'item_amulet' },
   ];
 
-  const gearSlots: EquipSlot[] = ['weapon', 'armor', 'ring', 'amulet', 'helmet', 'offhand'];
+  const gearSlots: EquipSlot[] = ['weapon', 'armor', 'ring', 'amulet', 'helmet', 'boots', 'offhand'];
   for (let i = 0; i < 3; i++) {
     const slot = i === 0 ? 'weapon' : pick(gearSlots);
     const minRarity: Rarity = floor >= 6 ? 'rare' : 'uncommon';

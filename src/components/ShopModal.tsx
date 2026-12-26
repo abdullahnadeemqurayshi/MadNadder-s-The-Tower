@@ -20,6 +20,7 @@ export function ShopModal({ snap, onClose, onBuy, onSell, onReroll }: ShopModalP
   const commonCount = snap.inventory.filter((i) => i.rarity === 'common').length;
 
   const sellAllCommon = () => {
+    tip.clear();
     const commons = snap.inventory.filter((i) => i.rarity === 'common');
     for (const c of commons) onSell(c.id);
   };
@@ -67,7 +68,10 @@ export function ShopModal({ snap, onClose, onBuy, onSell, onReroll }: ShopModalP
         {/* Buy / Sell Tabs */}
         <div className="flex border-b border-[#26201a] bg-[#120f0d] px-6">
           <button
-            onClick={() => setTab('buy')}
+            onClick={() => {
+              tip.clear();
+              setTab('buy');
+            }}
             className={`px-5 py-3 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
               tab === 'buy'
                 ? 'border-[#d99a3e] text-[#f2c977]'
@@ -77,7 +81,10 @@ export function ShopModal({ snap, onClose, onBuy, onSell, onReroll }: ShopModalP
             Buy Wares ({snap.shopItems.filter((i) => !i.sold).length})
           </button>
           <button
-            onClick={() => setTab('sell')}
+            onClick={() => {
+              tip.clear();
+              setTab('sell');
+            }}
             className={`px-5 py-3 text-xs font-medium border-b-2 transition-colors cursor-pointer ${
               tab === 'sell'
                 ? 'border-[#d99a3e] text-[#f2c977]'
@@ -123,7 +130,10 @@ export function ShopModal({ snap, onClose, onBuy, onSell, onReroll }: ShopModalP
                   </div>
 
                   <button
-                    onClick={() => onBuy(si.id)}
+                    onClick={() => {
+                      tip.clear();
+                      onBuy(si.id);
+                    }}
                     disabled={si.sold}
                     className={`px-3.5 py-2 text-xs font-mono-tab font-semibold shrink-0 transition-colors ${
                       si.sold
@@ -176,7 +186,10 @@ export function ShopModal({ snap, onClose, onBuy, onSell, onReroll }: ShopModalP
                       </div>
 
                       <button
-                        onClick={() => onSell(item.id)}
+                        onClick={() => {
+                          tip.clear();
+                          onSell(item.id);
+                        }}
                         className="px-3.5 py-2 text-xs font-mono-tab font-semibold shrink-0 bg-[#2b2216] hover:bg-[#d99a3e] text-[#f2c977] hover:text-[#110d08] border border-[#6e5528] transition-colors cursor-pointer"
                       >
                         +{sellPrice}g

@@ -1,5 +1,16 @@
 import { BOSS_FLOOR, GRID_H, GRID_W, MINIBOSS_FLOOR, NPC_PROFILES, SHOP_FLOORS, TILE } from './constants';
-import type { Brazier, Chest, FloorNpc, Lever, Prop, Rarity } from './types';
+import type {
+  Brazier,
+  Campfire,
+  Chest,
+  FloorNpc,
+  FloorPuzzle,
+  FloorTrap,
+  Lever,
+  Prop,
+  Rarity,
+  TrapKind,
+} from './types';
 
 export interface Room {
   x: number;
@@ -14,6 +25,7 @@ export interface EnemySpawnPoint {
   x: number;
   y: number;
   isBossRoom: boolean;
+  isHorde?: boolean;
   spawned?: boolean;
   templateId?: string;
 }
@@ -46,12 +58,18 @@ export interface DungeonFloor {
   braziers: Brazier[];
   npcs: FloorNpc[];
   props: Prop[];
+  campfires: Campfire[];
+  traps: FloorTrap[];
+  puzzles: FloorPuzzle[];
   /** Blueprint entities awaiting generation when their region enters view/lookahead. */
   pendingChests: Chest[];
   pendingLevers: Lever[];
   pendingBraziers: Brazier[];
   pendingNpcs: FloorNpc[];
   pendingProps: Prop[];
+  pendingCampfires: Campfire[];
+  pendingTraps: FloorTrap[];
+  pendingPuzzles: FloorPuzzle[];
   totalLeverCount: number;
   totalRealChestCount: number;
   totalBrazierCount: number;
@@ -65,8 +83,24 @@ export interface DungeonFloor {
   lastActY1: number;
 }
 
+let activeRng: () => number = Math.random;
+
+function createSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function randFloat(): number {
+  return activeRng();
+}
+
 function randInt(min: number, max: number): number {
-  return Math.floor(Math.random() * (max - min + 1)) + min;
+  return Math.floor(activeRng() * (max - min + 1)) + min;
 }
 
 export function tileAt(d: DungeonFloor, tx: number, ty: number): number {
@@ -128,10 +162,10 @@ function carveRect(grid: Uint8Array, x: number, y: number, w: number, h: number,
   }
 }
 
-function carveCorridor(grid: Uint8Array, x1: number, y1: number, x2: number, y2: number, width = 3): void {
+function carveCorridor(grid: Uint8Array, x1: number, y1: number, x2: number, y2: number, width = 2): void {
   let x = x1;
   let y = y1;
-  const horizontalFirst = Math.random() < 0.5;
+  const horizontalFirst = randFloat() < 0.5;
   const stepX = () => {
     while (x !== x2) {
       carveRect(grid, x, y, width, width, 1);
@@ -173,20 +207,33 @@ function spawnFloorNpc(floor: number, profileIdx: number, x: number, y: number, 
   };
 }
 
-export function generateDungeon(floor: number): DungeonFloor {
+export function generateDungeon(floor: number, seed?: number): DungeonFloor {
+  const prevRng = activeRng;
+  activeRng = seed !== undefined ? createSeededRng(seed) : Math.random;
+  try {
+  return generateDungeonInternal(floor);
+  } finally {
+    activeRng = prevRng;
+  }
+}
+
+function generateDungeonInternal(floor: number): DungeonFloor {
   const blueprint = new Uint8Array(GRID_W * GRID_H);
   const grid = new Uint8Array(GRID_W * GRID_H);
   const generated = new Uint8Array(GRID_W * GRID_H);
   const explored = new Uint8Array(GRID_W * GRID_H);
   const active = new Uint8Array(GRID_W * GRID_H);
   const tileDecor = new Uint8Array(GRID_W * GRID_H);
-  const decorSeed = Math.floor(Math.random() * 0x7fffffff);
+  const decorSeed = Math.floor(randFloat() * 0x7fffffff);
   const rooms: Room[] = [];
   const props: Prop[] = [];
   const chests: Chest[] = [];
   const levers: Lever[] = [];
   const braziers: Brazier[] = [];
   const npcs: FloorNpc[] = [];
+  const campfires: Campfire[] = [];
+  const traps: FloorTrap[] = [];
+  const puzzles: FloorPuzzle[] = [];
   const enemySpawns: EnemySpawnPoint[] = [];
 
   const isMiniBoss = floor === MINIBOSS_FLOOR;
@@ -194,108 +241,197 @@ export function generateDungeon(floor: number): DungeonFloor {
   const hasMerchant = SHOP_FLOORS.includes(floor);
 
   if (isBoss || isMiniBoss) {
-    // Gargantuan Multi-Wing Boss Cathedral across 480x320 map!
-    const entry: Room = { x: 24, y: 146, w: 22, h: 24, cx: 35, cy: 158 };
-    const cloister: Room = { x: 64, y: 130, w: 46, h: 56, cx: 87, cy: 158 };
-    const hall: Room = { x: 132, y: 120, w: 58, h: 76, cx: 161, cy: 158 };
-    const northWing: Room = { x: 138, y: 40, w: 46, h: 42, cx: 161, cy: 61 };
-    const southWing: Room = { x: 138, y: 234, w: 46, h: 42, cx: 161, cy: 255 };
-    const northSanctum: Room = { x: 228, y: 34, w: 44, h: 38, cx: 250, cy: 53 };
-    const southSanctum: Room = { x: 228, y: 244, w: 44, h: 38, cx: 250, cy: 263 };
-    const arena: Room = { x: 242, y: 92, w: 176, h: 132, cx: 330, cy: 158 };
+    // Compact Multi-Wing Boss Cathedral scaled for 220x140 map
+    const entry: Room = { x: 12, y: 60, w: 16, h: 20, cx: 20, cy: 70 };
+    const cloister: Room = { x: 38, y: 50, w: 28, h: 40, cx: 52, cy: 70 };
+    const hall: Room = { x: 76, y: 44, w: 34, h: 52, cx: 93, cy: 70 };
+    const northWing: Room = { x: 80, y: 10, w: 26, h: 24, cx: 93, cy: 22 };
+    const southWing: Room = { x: 80, y: 106, w: 26, h: 24, cx: 93, cy: 118 };
+    const northSanctum: Room = { x: 122, y: 10, w: 26, h: 22, cx: 135, cy: 21 };
+    const southSanctum: Room = { x: 122, y: 108, w: 26, h: 22, cx: 135, cy: 119 };
+    const arena: Room = { x: 124, y: 36, w: 78, h: 68, cx: 163, cy: 70 };
     rooms.push(entry, cloister, hall, northWing, southWing, northSanctum, southSanctum, arena);
 
     for (const r of rooms) carveRect(blueprint, r.x, r.y, r.w, r.h, 1);
-    // Grand gilded central processional aisle leading all the way into the throne sanctum
-    carveRect(blueprint, 34, 154, 370, 8, 2);
-    carveRect(blueprint, arena.cx - 26, arena.cy - 26, 53, 53, 2);
-    carveCorridor(blueprint, entry.cx, entry.cy, cloister.cx, cloister.cy, 5);
-    carveCorridor(blueprint, cloister.cx, cloister.cy, hall.cx, hall.cy, 5);
-    carveCorridor(blueprint, hall.cx, hall.cy, northWing.cx, northWing.cy, 5);
-    carveCorridor(blueprint, hall.cx, hall.cy, southWing.cx, southWing.cy, 5);
-    carveCorridor(blueprint, northWing.cx, northWing.cy, northSanctum.cx, northSanctum.cy, 4);
-    carveCorridor(blueprint, southWing.cx, southWing.cy, southSanctum.cx, southSanctum.cy, 4);
-    carveCorridor(blueprint, northSanctum.cx, northSanctum.cy, arena.cx - 40, arena.y + 18, 4);
-    carveCorridor(blueprint, southSanctum.cx, southSanctum.cy, arena.cx - 40, arena.y + arena.h - 18, 4);
-    carveCorridor(blueprint, hall.cx, hall.cy, arena.x + 16, arena.cy, 6);
+    // Central gilded processional aisle leading all the way into the throne sanctum
+    carveRect(blueprint, 20, 68, 168, 4, 2);
+    carveRect(blueprint, arena.cx - 14, arena.cy - 14, 29, 29, 2);
+    carveCorridor(blueprint, entry.cx, entry.cy, cloister.cx, cloister.cy, 3);
+    carveCorridor(blueprint, cloister.cx, cloister.cy, hall.cx, hall.cy, 3);
+    carveCorridor(blueprint, hall.cx, hall.cy, northWing.cx, northWing.cy, 3);
+    carveCorridor(blueprint, hall.cx, hall.cy, southWing.cx, southWing.cy, 3);
+    carveCorridor(blueprint, northWing.cx, northWing.cy, northSanctum.cx, northSanctum.cy, 2);
+    carveCorridor(blueprint, southWing.cx, southWing.cy, southSanctum.cx, southSanctum.cy, 2);
+    carveCorridor(blueprint, northSanctum.cx, northSanctum.cy, arena.cx - 18, arena.y + 10, 2);
+    carveCorridor(blueprint, southSanctum.cx, southSanctum.cy, arena.cx - 18, arena.y + arena.h - 10, 2);
+    carveCorridor(blueprint, hall.cx, hall.cy, arena.x + 10, arena.cy, 3);
 
     // Sanctum seal levers deep in flanking wings
-    levers.push({ id: `lever_${floor}_n`, x: northWing.cx * TILE + 8, y: (northWing.y + 6) * TILE + 8, pulled: false });
-    levers.push({ id: `lever_${floor}_s`, x: southWing.cx * TILE + 8, y: (southWing.y + southWing.h - 6) * TILE + 8, pulled: false });
+    levers.push({ id: `lever_${floor}_n`, x: northWing.cx * TILE + 8, y: (northWing.y + 4) * TILE + 8, pulled: false });
+    levers.push({ id: `lever_${floor}_s`, x: southWing.cx * TILE + 8, y: (southWing.y + southWing.h - 5) * TILE + 8, pulled: false });
 
     // Grand braziers illuminating the approach cloister & nave
-    braziers.push({ id: `braz_${floor}_0`, x: (cloister.x + 8) * TILE + 8, y: (cloister.y + 8) * TILE + 8, lit: false });
-    braziers.push({ id: `braz_${floor}_1`, x: (hall.x + 8) * TILE + 8, y: (hall.y + 8) * TILE + 8, lit: false });
-    braziers.push({ id: `braz_${floor}_2`, x: (hall.x + hall.w - 8) * TILE + 8, y: (hall.y + hall.h - 8) * TILE + 8, lit: false });
+    braziers.push({ id: `braz_${floor}_0`, x: (cloister.x + 4) * TILE + 8, y: (cloister.y + 4) * TILE + 8, lit: false });
+    braziers.push({ id: `braz_${floor}_1`, x: (hall.x + 4) * TILE + 8, y: (hall.y + 4) * TILE + 8, lit: false });
+    braziers.push({ id: `braz_${floor}_2`, x: (hall.x + hall.w - 5) * TILE + 8, y: (hall.y + hall.h - 5) * TILE + 8, lit: false });
 
     // Friendly guide NPC in entry hall & scout in cloister
     const entryNpc = spawnFloorNpc(floor, floor === BOSS_FLOOR ? 5 : 1, (entry.cx + 4) * TILE + 8, (entry.y + 4) * TILE + 8, 0);
-    const cloisterNpc = spawnFloorNpc(floor, floor === BOSS_FLOOR ? 2 : 4, (cloister.cx - 4) * TILE + 8, (cloister.cy - 8) * TILE + 8, 1);
+    const cloisterNpc = spawnFloorNpc(floor, floor === BOSS_FLOOR ? 2 : 4, (cloister.cx - 4) * TILE + 8, (cloister.cy - 6) * TILE + 8, 1);
     npcs.push(entryNpc, cloisterNpc);
     for (const { npc, room, tag } of [
       { npc: entryNpc, room: entry, tag: 'entry' },
       { npc: cloisterNpc, room: cloister, tag: 'cloister' },
     ]) {
-      if (npc.name === 'Sir Bram' && Math.random() < 0.68) {
+      if (npc.name === 'Sir Bram' && randFloat() < 0.68) {
         chests.push({
           id: `trap_${floor}_bram_${tag}`,
-          x: (room.x + 4) * TILE + 8,
-          y: (room.y + room.h - 4) * TILE + 8,
+          x: (room.x + 3) * TILE + 8,
+          y: (room.y + room.h - 3) * TILE + 8,
           opened: false,
           rarity: 'rare',
           isTrap: true,
-          twitchTimer: 1.5 + Math.random() * 2.5,
+          twitchTimer: 1.5 + randFloat() * 2.5,
         });
       }
     }
 
-    // Colossal colonnades & torches
+    // Colonnades & torches inside arena and approach rooms
     const colOffsets: [number, number][] = [
-      [arena.x + 22, arena.y + 22],
-      [arena.x + 22, arena.y + arena.h - 24],
-      [arena.cx - 32, arena.y + 22],
-      [arena.cx - 32, arena.y + arena.h - 24],
-      [arena.cx + 22, arena.y + 22],
-      [arena.cx + 22, arena.y + arena.h - 24],
-      [arena.x + arena.w - 26, arena.y + 22],
-      [arena.x + arena.w - 26, arena.y + arena.h - 24],
+      [arena.x + 12, arena.y + 12],
+      [arena.x + 12, arena.y + arena.h - 13],
+      [arena.cx - 16, arena.y + 12],
+      [arena.cx - 16, arena.y + arena.h - 13],
+      [arena.cx + 12, arena.y + 12],
+      [arena.cx + 12, arena.y + arena.h - 13],
+      [arena.x + arena.w - 13, arena.y + 12],
+      [arena.x + arena.w - 13, arena.y + arena.h - 13],
     ];
     for (const [px, py] of colOffsets) {
       props.push({ x: px * TILE + 8, y: py * TILE + 8, kind: 'pillar' });
       props.push({ x: (px - 2) * TILE + 8, y: py * TILE + 8, kind: 'torch' });
     }
-    for (let tx = 70; tx <= 185; tx += 18) {
-      props.push({ x: tx * TILE + 8, y: 124 * TILE + 8, kind: 'torch' });
-      props.push({ x: tx * TILE + 8, y: 192 * TILE + 8, kind: 'torch' });
+    for (let tx = 42; tx <= 62; tx += 10) {
+      props.push({ x: tx * TILE + 8, y: 52 * TILE + 8, kind: 'torch' });
+      props.push({ x: tx * TILE + 8, y: 88 * TILE + 8, kind: 'torch' });
+    }
+    for (let tx = 78; tx <= 108; tx += 10) {
+      props.push({ x: tx * TILE + 8, y: 46 * TILE + 8, kind: 'torch' });
+      props.push({ x: tx * TILE + 8, y: 94 * TILE + 8, kind: 'torch' });
+    }
+
+    // Safe Campfire sanctuary in the entry vestibule before the cathedral gauntlet
+    campfires.push({
+      id: `camp_${floor}_0`,
+      x: (entry.cx - 4) * TILE + 8,
+      y: (entry.cy - 4) * TILE + 8,
+      lit: true,
+      usedHeal: false,
+    });
+
+    // Cathedral flank puzzle in South Sanctum guarding an extra sealed vault chest
+    const bossPuzzleId = `puzzle_${floor}_sanctum`;
+    const bossRewardChestId = `chest_${floor}_puzzle_vault`;
+    chests.push({
+      id: bossRewardChestId,
+      x: (southSanctum.cx + 5) * TILE + 8,
+      y: southSanctum.cy * TILE + 8,
+      opened: false,
+      rarity: isBoss ? 'mythic' : 'legendary',
+      lockedByPuzzleId: bossPuzzleId,
+    });
+    puzzles.push({
+      id: bossPuzzleId,
+      x: (southSanctum.cx - 2) * TILE + 8,
+      y: southSanctum.cy * TILE + 8,
+      solved: false,
+      step: 1,
+      resetFlash: 0,
+      rewardChestId: bossRewardChestId,
+      plates: [
+        { id: `${bossPuzzleId}_1`, index: 1, x: (southSanctum.cx - 5) * TILE + 8, y: (southSanctum.cy - 3) * TILE + 8, activated: false, flashTimer: 0 },
+        { id: `${bossPuzzleId}_2`, index: 2, x: (southSanctum.cx - 2) * TILE + 8, y: (southSanctum.cy + 3) * TILE + 8, activated: false, flashTimer: 0 },
+        { id: `${bossPuzzleId}_3`, index: 3, x: (southSanctum.cx + 1) * TILE + 8, y: (southSanctum.cy - 3) * TILE + 8, activated: false, flashTimer: 0 },
+      ],
+    });
+
+    // Boss cathedral timed path-covering nave gates (spanning full gilded aisle y 68..71) + hidden wing traps
+    const trapKinds: TrapKind[] = ['spike', 'flame', 'void_snare'];
+    const naveGateXs = [48, 68, 86, 106];
+    let bossTrapIdx = 0;
+    naveGateXs.forEach((gx, gIdx) => {
+      const kind = trapKinds[(floor + gIdx) % trapKinds.length];
+      const phase = (gIdx * 1.15) % 4.4;
+      for (let gy = 68; gy <= 71; gy++) {
+        traps.push({
+          id: `trap_floor_${floor}_${bossTrapIdx++}`,
+          x: gx * TILE + 8,
+          y: gy * TILE + 8,
+          kind,
+          phaseOffset: phase,
+          state: 'idle',
+          timer: 0,
+          armed: true,
+          hidden: false,
+        });
+      }
+    });
+    for (let i = 0; i < 10; i++) {
+      const trRoom = i % 2 === 0 ? hall : cloister;
+      const offsetY = i < 5 ? -10 : 10;
+      traps.push({
+        id: `trap_floor_${floor}_${bossTrapIdx++}`,
+        x: (trRoom.cx - 8 + (i % 5) * 4) * TILE + 8,
+        y: (trRoom.cy + offsetY) * TILE + 8,
+        kind: trapKinds[(floor + i) % trapKinds.length],
+        phaseOffset: 0,
+        state: 'idle',
+        timer: 0,
+        armed: true,
+        hidden: true,
+      });
     }
 
     // Boss spawn
-    enemySpawns.push({ x: (arena.cx + 18) * TILE + 8, y: arena.cy * TILE + 8, isBossRoom: true });
+    enemySpawns.push({ x: (arena.cx + 12) * TILE + 8, y: arena.cy * TILE + 8, isBossRoom: true });
 
-    // Cathedral garrison guards & outer cloister patrols
-    const guardCount = isBoss ? 22 : 16;
+    // Evenly spread cathedral garrison guards, nave ambushes & cloister patrols
+    const guardCount = isBoss ? 30 : 22;
     for (let i = 0; i < guardCount; i++) {
       const ang = (i / guardCount) * Math.PI * 2;
+      const rad = i % 2 === 0 ? (isBoss ? 22 : 18) : (isBoss ? 14 : 11);
       enemySpawns.push({
-        x: (arena.cx + 8 + Math.cos(ang) * (isBoss ? 26 : 22)) * TILE + 8,
-        y: (arena.cy + Math.sin(ang) * (isBoss ? 22 : 18)) * TILE + 8,
+        x: (arena.cx + 4 + Math.cos(ang) * rad) * TILE + 8,
+        y: (arena.cy + Math.sin(ang) * rad * 0.85) * TILE + 8,
         isBossRoom: false,
+        isHorde: i % 2 === 0,
       });
     }
     const patrolRooms = [cloister, hall, northWing, southWing, northSanctum, southSanctum];
     for (const pr of patrolRooms) {
-      const cnt = isBoss ? 7 : 5;
+      const cnt = isBoss ? 12 : 9;
       for (let i = 0; i < cnt; i++) {
+        const ang = (i / cnt) * Math.PI * 2;
+        const rx = Math.max(2, Math.floor(pr.w * 0.34));
+        const ry = Math.max(2, Math.floor(pr.h * 0.34));
+        const sx = Math.max(pr.x + 2, Math.min(pr.x + pr.w - 3, Math.round(pr.cx + Math.cos(ang) * rx)));
+        const sy = Math.max(pr.y + 2, Math.min(pr.y + pr.h - 3, Math.round(pr.cy + Math.sin(ang) * ry)));
         enemySpawns.push({
-          x: randInt(pr.x + 3, pr.x + pr.w - 4) * TILE + 8,
-          y: randInt(pr.y + 3, pr.y + pr.h - 4) * TILE + 8,
+          x: sx * TILE + 8,
+          y: sy * TILE + 8,
           isBossRoom: false,
+          isHorde: pr === hall || pr === cloister || i % 3 === 0,
         });
       }
     }
+    for (let nx = 54; nx <= 118; nx += 10) {
+      if (naveGateXs.some((gx) => Math.abs(gx - nx) <= 2)) continue;
+      enemySpawns.push({ x: nx * TILE + 8, y: 68 * TILE + 8, isBossRoom: false, isHorde: true });
+      enemySpawns.push({ x: (nx + 2) * TILE + 8, y: 71 * TILE + 8, isBossRoom: false, isHorde: false });
+    }
 
-    chests.push({ id: `chest_${floor}_real`, x: (arena.x + arena.w - 10) * TILE + 8, y: (arena.y + 10) * TILE + 8, opened: false, rarity: isBoss ? 'mythic' : 'legendary' });
-    chests.push({ id: `chest_${floor}_real2`, x: (arena.x + 10) * TILE + 8, y: (arena.y + 10) * TILE + 8, opened: false, rarity: 'epic' });
+    chests.push({ id: `chest_${floor}_real`, x: (arena.x + arena.w - 6) * TILE + 8, y: (arena.y + 6) * TILE + 8, opened: false, rarity: isBoss ? 'mythic' : 'legendary' });
+    chests.push({ id: `chest_${floor}_real2`, x: (arena.x + 6) * TILE + 8, y: (arena.y + 6) * TILE + 8, opened: false, rarity: 'epic' });
     chests.push({ id: `chest_${floor}_real3`, x: northSanctum.cx * TILE + 8, y: northSanctum.cy * TILE + 8, opened: false, rarity: 'legendary' });
     chests.push({ id: `chest_${floor}_real4`, x: southSanctum.cx * TILE + 8, y: southSanctum.cy * TILE + 8, opened: false, rarity: 'epic' });
 
@@ -311,7 +447,7 @@ export function generateDungeon(floor: number): DungeonFloor {
       rooms,
       spawnX: entry.cx * TILE + 8,
       spawnY: entry.cy * TILE + 8,
-      stairsX: (arena.x + arena.w - 12) * TILE + 8,
+      stairsX: (arena.x + arena.w - 7) * TILE + 8,
       stairsY: arena.cy * TILE + 8,
       merchantX: null,
       merchantY: null,
@@ -320,11 +456,17 @@ export function generateDungeon(floor: number): DungeonFloor {
       braziers: [],
       npcs: [],
       props: [],
+      campfires: [],
+      traps: [],
+      puzzles: [],
       pendingChests: chests,
       pendingLevers: levers,
       pendingBraziers: braziers,
       pendingNpcs: npcs,
       pendingProps: props,
+      pendingCampfires: campfires,
+      pendingTraps: traps,
+      pendingPuzzles: puzzles,
       totalLeverCount: levers.length,
       totalRealChestCount: chests.filter((c) => !c.isTrap).length,
       totalBrazierCount: braziers.length,
@@ -338,35 +480,35 @@ export function generateDungeon(floor: number): DungeonFloor {
     };
   }
 
-  // Ungodly huge sprawling labyrinth (83–128 rooms across 480×320 tiles = 153,600 tiles!)
-  const targetRooms = Math.min(128, 78 + floor * 5);
+  // Compact, punchy labyrinth (26–44 rooms across 220×140 tiles = 30,800 tiles)
+  const targetRooms = Math.min(44, 24 + floor * 2);
   let attempts = 0;
-  while (rooms.length < targetRooms && attempts < 3600) {
+  while (rooms.length < targetRooms && attempts < 2400) {
     attempts++;
-    const w = randInt(12, 28);
-    const h = randInt(10, 20);
+    const w = randInt(10, 20);
+    const h = randInt(8, 14);
     const x = randInt(4, GRID_W - w - 5);
     const y = randInt(4, GRID_H - h - 5);
     const overlaps = rooms.some(
-      (r) => x < r.x + r.w + 4 && x + w + 4 > r.x && y < r.y + r.h + 4 && y + h + 4 > r.y
+      (r) => x < r.x + r.w + 3 && x + w + 3 > r.x && y < r.y + r.h + 3 && y + h + 3 > r.y
     );
     if (overlaps) continue;
     const room: Room = { x, y, w, h, cx: Math.floor(x + w / 2), cy: Math.floor(y + h / 2) };
     rooms.push(room);
     carveRect(blueprint, x, y, w, h, 1);
-    if (w >= 13 && h >= 11 && Math.random() < 0.58) {
+    if (w >= 12 && h >= 10 && randFloat() < 0.58) {
       carveRect(blueprint, x + 2, y + 2, w - 4, h - 4, 2);
     }
   }
 
   if (rooms.length < 6) {
     const fallback: Room[] = [
-      { x: 6, y: 24, w: 14, h: 12, cx: 13, cy: 30 },
-      { x: 32, y: 8, w: 16, h: 12, cx: 40, cy: 14 },
-      { x: 34, y: 48, w: 16, h: 12, cx: 42, cy: 54 },
-      { x: 66, y: 28, w: 18, h: 14, cx: 75, cy: 35 },
-      { x: 96, y: 12, w: 16, h: 14, cx: 104, cy: 19 },
-      { x: 118, y: 58, w: 18, h: 15, cx: 127, cy: 65 },
+      { x: 10, y: 56, w: 14, h: 12, cx: 17, cy: 62 },
+      { x: 42, y: 20, w: 16, h: 12, cx: 50, cy: 26 },
+      { x: 46, y: 92, w: 16, h: 12, cx: 54, cy: 98 },
+      { x: 88, y: 58, w: 18, h: 14, cx: 97, cy: 65 },
+      { x: 132, y: 24, w: 16, h: 14, cx: 140, cy: 31 },
+      { x: 166, y: 84, w: 18, h: 14, cx: 175, cy: 91 },
     ];
     for (const r of fallback) {
       rooms.push(r);
@@ -374,7 +516,7 @@ export function generateDungeon(floor: number): DungeonFloor {
     }
   }
 
-  // Spanning tree + generous maze-like shortcut loops
+  // Spanning tree + maze-like shortcut loops
   const connected = new Set<number>([0]);
   while (connected.size < rooms.length) {
     let bestA = 0;
@@ -391,13 +533,13 @@ export function generateDungeon(floor: number): DungeonFloor {
         }
       }
     }
-    carveCorridor(blueprint, rooms[bestA].cx, rooms[bestA].cy, rooms[bestB].cx, rooms[bestB].cy, 5);
+    carveCorridor(blueprint, rooms[bestA].cx, rooms[bestA].cy, rooms[bestB].cx, rooms[bestB].cy, 3);
     connected.add(bestB);
   }
-  for (let i = 0; i < Math.min(26, Math.floor(rooms.length / 4)); i++) {
+  for (let i = 0; i < Math.min(14, Math.floor(rooms.length / 3)); i++) {
     const a = rooms[randInt(0, rooms.length - 1)];
     const b = rooms[randInt(0, rooms.length - 1)];
-    if (a !== b) carveCorridor(blueprint, a.cx, a.cy, b.cx, b.cy, 4);
+    if (a !== b) carveCorridor(blueprint, a.cx, a.cy, b.cx, b.cy, 2);
   }
 
   const startRoom = rooms[0];
@@ -433,13 +575,13 @@ export function generateDungeon(floor: number): DungeonFloor {
       props.push({ x: (r.x + 3) * TILE + 8, y: (r.y + r.h - 4) * TILE + 8, kind: 'pillar' });
       props.push({ x: (r.x + r.w - 4) * TILE + 8, y: (r.y + r.h - 4) * TILE + 8, kind: 'pillar' });
     }
-    if (idx > 0 && Math.random() < 0.85) {
+    if (idx > 0 && randFloat() < 0.85) {
       props.push({ x: (r.x + 2) * TILE + 8, y: (r.y + r.h - 2) * TILE + 8, kind: 'crate', hp: 1 });
-      if (Math.random() < 0.55) {
+      if (randFloat() < 0.55) {
         props.push({ x: (r.x + 3) * TILE + 8, y: (r.y + r.h - 2) * TILE + 8, kind: 'crate', hp: 1 });
       }
     }
-    if (Math.random() < 0.72) {
+    if (randFloat() < 0.72) {
       props.push({
         x: randInt(r.x + 2, r.x + r.w - 3) * TILE + 8,
         y: randInt(r.y + 2, r.y + r.h - 3) * TILE + 8,
@@ -450,11 +592,11 @@ export function generateDungeon(floor: number): DungeonFloor {
 
   const otherRooms = rooms.filter((r) => r !== startRoom);
 
-  // Real treasure chests (8–12) + trap Mimics (4–6) across the massive labyrinth
-  const realChestCount = Math.min(otherRooms.length, floor >= 5 ? 12 : 8);
+  // Real treasure chests (6–8) across the labyrinth
+  const realChestCount = Math.min(otherRooms.length, floor >= 5 ? 8 : 6);
   for (let i = 0; i < realChestCount; i++) {
     const r = otherRooms[Math.floor((i * otherRooms.length) / realChestCount)];
-    const roll = Math.random();
+    const roll = randFloat();
     const rarity: Rarity =
       floor >= 5 && roll > 0.94
         ? 'mythic'
@@ -475,27 +617,27 @@ export function generateDungeon(floor: number): DungeonFloor {
     });
   }
 
-  // Objective levers (3–4 spread across distant wings)
+  // Objective levers (2–3 spread across wings)
   const leverCandidates = otherRooms.filter((r) => r !== farRoom);
-  const leverCount = Math.min(leverCandidates.length, floor === 1 ? 3 : 4);
+  const leverCount = Math.min(leverCandidates.length, floor === 1 ? 2 : 3);
   for (let i = 0; i < leverCount; i++) {
     const r = leverCandidates[Math.floor((i * leverCandidates.length) / Math.max(1, leverCount))];
     levers.push({ id: `lever_${floor}_${i}`, x: r.cx * TILE + 8, y: (r.y + 2) * TILE + 8, pulled: false });
   }
 
-  // Ancient Braziers to ignite (5–6 per colossal floor!)
-  const brazierTarget = Math.min(6, leverCandidates.length);
+  // Ancient Braziers to ignite (up to 4 per floor)
+  const brazierTarget = Math.min(4, leverCandidates.length);
   for (let i = 0; i < brazierTarget; i++) {
     const r = leverCandidates[Math.floor((i * leverCandidates.length) / brazierTarget + 2) % leverCandidates.length];
     braziers.push({ id: `braz_${floor}_${i}`, x: (r.x + r.w - 3) * TILE + 8, y: (r.y + r.h - 3) * TILE + 8, lit: false });
   }
 
-  // Interactable floor NPCs (1 near start room + 4-5 hidden across the colossal wings!)
+  // Interactable floor NPCs (1 near start room + 1–3 across wings)
   const placedNpcs: { npc: FloorNpc; room: Room }[] = [];
   const startNpc = spawnFloorNpc(floor, (floor - 1) * 2, (startRoom.x + startRoom.w - 3) * TILE + 8, (startRoom.y + 3) * TILE + 8, 0);
   npcs.push(startNpc);
   placedNpcs.push({ npc: startNpc, room: startRoom });
-  const npcCount = Math.min(6, 4 + (floor >= 4 ? 1 : 0) + (floor >= 7 ? 1 : 0));
+  const npcCount = Math.min(4, 2 + (floor >= 4 ? 1 : 0) + (floor >= 7 ? 1 : 0));
   for (let i = 1; i < npcCount; i++) {
     const r = leverCandidates[Math.floor((i * leverCandidates.length) / npcCount)];
     if (r) {
@@ -506,7 +648,7 @@ export function generateDungeon(floor: number): DungeonFloor {
   }
   // Mimic chests spawn at a 68% chance strictly in Sir Bram's room (and nowhere else)
   placedNpcs.forEach(({ npc, room }, idx) => {
-    if (npc.name === 'Sir Bram' && Math.random() < 0.68) {
+    if (npc.name === 'Sir Bram' && randFloat() < 0.68) {
       chests.push({
         id: `trap_${floor}_bram_${idx}`,
         x: (room.x + 2) * TILE + 8,
@@ -514,21 +656,283 @@ export function generateDungeon(floor: number): DungeonFloor {
         opened: false,
         rarity: 'rare',
         isTrap: true,
-        twitchTimer: 1.5 + Math.random() * 2.5,
+        twitchTimer: 1.5 + randFloat() * 2.5,
       });
     }
   });
 
-  // Populate ungodly huge wings with dense lazy-spawned enemy packs (180–360 blueprints!)
-  const totalEnemies = Math.min(360, 180 + floor * 18);
-  let placed = 0;
-  for (let pass = 0; pass < 10 && placed < totalEnemies; pass++) {
-    for (const r of rooms) {
-      if (r === startRoom || placed >= totalEnemies) continue;
+  // ── Safe Camp Sanctuary Room (1 peaceful room per floor with Campfire save point) ──
+  const campCandidates = rooms
+    .filter((r) => r !== startRoom && r !== farRoom)
+    .sort(
+      (a, b) =>
+        Math.hypot(a.cx - startRoom.cx, a.cy - startRoom.cy) -
+        Math.hypot(b.cx - startRoom.cx, b.cy - startRoom.cy)
+    );
+  // Pick a nearby sanctuary on Floor 1 (index 0 or 1), mid-distance on deeper floors
+  const campRoom =
+    campCandidates.length > 0
+      ? campCandidates[Math.min(campCandidates.length - 1, floor === 1 ? 0 : Math.min(2, Math.floor(campCandidates.length / 4)))]
+      : startRoom;
+
+  if (campRoom !== startRoom) {
+    // Strip center pillars/crates/bones from the camp room so it feels open & restful
+    for (let i = props.length - 1; i >= 0; i--) {
+      const p = props[i];
+      if (p.kind !== 'torch' && Math.hypot(p.x - (campRoom.cx * TILE + 8), p.y - (campRoom.cy * TILE + 8)) < 60) {
+        props.splice(i, 1);
+      }
+    }
+  }
+  const campX = (campRoom === startRoom ? startRoom.cx - 3 : campRoom.cx) * TILE + 8;
+  const campY = (campRoom === startRoom ? startRoom.cy - 2 : campRoom.cy) * TILE + 8;
+  campfires.push({
+    id: `camp_${floor}_0`,
+    x: campX,
+    y: campY,
+    lit: true,
+    usedHeal: false,
+  });
+
+  // ── Rune Seal Puzzles (1–2 per floor, guarding locked bonus vaults) ──
+  const puzzleCandidates = otherRooms.filter((r) => r !== farRoom && r !== campRoom && r.w >= 12 && r.h >= 10);
+  const puzzleCount = Math.min(puzzleCandidates.length, floor >= 4 ? 2 : 1);
+  const puzzleRooms = new Set<Room>();
+  for (let i = 0; i < puzzleCount; i++) {
+    const pr = puzzleCandidates[Math.floor(((i + 1) * puzzleCandidates.length) / (puzzleCount + 1))];
+    if (!pr || puzzleRooms.has(pr)) continue;
+    puzzleRooms.add(pr);
+    const pid = `puzzle_${floor}_${i}`;
+    const rewardChestId = `chest_${floor}_puzzle_${i}`;
+    const chestX = (pr.cx + 3) * TILE + 8;
+    const chestY = pr.cy * TILE + 8;
+    chests.push({
+      id: rewardChestId,
+      x: chestX,
+      y: chestY,
+      opened: false,
+      rarity: floor >= 6 ? 'legendary' : floor >= 3 ? 'epic' : 'rare',
+      lockedByPuzzleId: pid,
+    });
+    const p1x = (pr.cx - 3) * TILE + 8;
+    const p1y = (pr.cy - 2) * TILE + 8;
+    const p2x = (pr.cx - 1) * TILE + 8;
+    const p2y = (pr.cy + 2) * TILE + 8;
+    const p3x = (pr.cx + 1) * TILE + 8;
+    const p3y = (pr.cy - 2) * TILE + 8;
+    puzzles.push({
+      id: pid,
+      x: pr.cx * TILE + 8,
+      y: pr.cy * TILE + 8,
+      solved: false,
+      step: 1,
+      resetFlash: 0,
+      rewardChestId,
+      plates: [
+        { id: `${pid}_1`, index: 1, x: p1x, y: p1y, activated: false, flashTimer: 0 },
+        { id: `${pid}_2`, index: 2, x: p2x, y: p2y, activated: false, flashTimer: 0 },
+        { id: `${pid}_3`, index: 3, x: p3x, y: p3y, activated: false, flashTimer: 0 },
+      ],
+    });
+  }
+
+  // ── Traps: 1) Visible Synchronized Timed Path Traps spanning entire corridors ──
+  // ──        2) Hidden Floor Traps disguised as normal floor tiles inside rooms ──
+  const trapKinds: TrapKind[] = ['spike', 'flame', 'void_snare'];
+  let trapsPlaced = 0;
+  const inAnyRoom = (tx: number, ty: number, pad = 2) =>
+    rooms.some((r) => tx >= r.x - pad && tx < r.x + r.w + pad && ty >= r.y - pad && ty < r.y + r.h + pad);
+
+  const barrierCenters: { tx: number; ty: number }[] = [];
+  const maxBarriers = Math.min(10, 4 + floor);
+
+  for (let ty = 6; ty < GRID_H - 8 && barrierCenters.length < maxBarriers; ty += 1) {
+    for (let tx = 6; tx < GRID_W - 8 && barrierCenters.length < maxBarriers; tx += 1) {
+      if (blueprint[ty * GRID_W + tx] === 0 || inAnyRoom(tx, ty, 3)) continue;
+
+      // Case A: Horizontal corridor (walls cleanly frame top & bottom)
+      if (blueprint[(ty - 1) * GRID_W + tx] === 0) {
+        let yEnd = ty;
+        while (yEnd < GRID_H - 2 && blueprint[yEnd * GRID_W + tx] > 0 && yEnd - ty <= 4) yEnd++;
+        const span = yEnd - ty;
+        if (span >= 2 && span <= 4 && blueprint[yEnd * GRID_W + tx] === 0) {
+          const midY = Math.floor((ty + yEnd) / 2);
+          const openHoriz =
+            blueprint[midY * GRID_W + (tx - 1)] > 0 &&
+            blueprint[midY * GRID_W + (tx + 1)] > 0 &&
+            blueprint[midY * GRID_W + (tx - 2)] > 0 &&
+            blueprint[midY * GRID_W + (tx + 2)] > 0;
+          const allOut = !inAnyRoom(tx, ty, 2) && !inAnyRoom(tx, yEnd - 1, 2);
+          const spaced = barrierCenters.every((b) => Math.hypot(tx - b.tx, midY - b.ty) >= 14);
+          if (openHoriz && allOut && spaced) {
+            barrierCenters.push({ tx, ty: midY });
+            const kind = trapKinds[(barrierCenters.length + floor) % trapKinds.length];
+            const phase = (barrierCenters.length * 1.13) % 4.4;
+            for (let y = ty; y < yEnd; y++) {
+              traps.push({
+                id: `trap_path_${floor}_${trapsPlaced++}`,
+                x: tx * TILE + 8,
+                y: y * TILE + 8,
+                kind,
+                phaseOffset: phase,
+                state: 'idle',
+                timer: 0,
+                armed: true,
+                hidden: false,
+              });
+            }
+            continue;
+          }
+        }
+      }
+
+      // Case B: Vertical corridor (walls cleanly frame left & right)
+      if (blueprint[ty * GRID_W + (tx - 1)] === 0) {
+        let xEnd = tx;
+        while (xEnd < GRID_W - 2 && blueprint[ty * GRID_W + xEnd] > 0 && xEnd - tx <= 4) xEnd++;
+        const span = xEnd - tx;
+        if (span >= 2 && span <= 4 && blueprint[ty * GRID_W + xEnd] === 0) {
+          const midX = Math.floor((tx + xEnd) / 2);
+          const openVert =
+            blueprint[(ty - 1) * GRID_W + midX] > 0 &&
+            blueprint[(ty + 1) * GRID_W + midX] > 0 &&
+            blueprint[(ty - 2) * GRID_W + midX] > 0 &&
+            blueprint[(ty + 2) * GRID_W + midX] > 0;
+          const allOut = !inAnyRoom(tx, ty, 2) && !inAnyRoom(xEnd - 1, ty, 2);
+          const spaced = barrierCenters.every((b) => Math.hypot(midX - b.tx, ty - b.ty) >= 14);
+          if (openVert && allOut && spaced) {
+            barrierCenters.push({ tx: midX, ty });
+            const kind = trapKinds[(barrierCenters.length + floor) % trapKinds.length];
+            const phase = (barrierCenters.length * 1.13) % 4.4;
+            for (let x = tx; x < xEnd; x++) {
+              traps.push({
+                id: `trap_path_${floor}_${trapsPlaced++}`,
+                x: x * TILE + 8,
+                y: ty * TILE + 8,
+                kind,
+                phaseOffset: phase,
+                state: 'idle',
+                timer: 0,
+                armed: true,
+                hidden: false,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Hidden traps inside rooms (completely invisible normal-looking tiles until stepped on)
+  const trapCandidates = otherRooms.filter((r) => r !== campRoom && !puzzleRooms.has(r));
+  const targetHiddenTraps = Math.min(22, 10 + floor);
+  let hiddenPlaced = 0;
+  let trapTries = 0;
+  while (hiddenPlaced < targetHiddenTraps && trapCandidates.length > 0 && trapTries < 220) {
+    trapTries++;
+    const trRoom = trapCandidates[(trapTries * 5 + floor) % trapCandidates.length];
+    if (trRoom.w < 8 || trRoom.h < 8) continue;
+    const tx = randInt(trRoom.x + 3, trRoom.x + trRoom.w - 4) * TILE + 8;
+    const ty = randInt(trRoom.y + 3, trRoom.y + trRoom.h - 4) * TILE + 8;
+    if (trRoom === farRoom && Math.hypot(tx - farRoom.cx * TILE, ty - farRoom.cy * TILE) < 42) continue;
+    const tooClose =
+      chests.some((c) => Math.hypot(c.x - tx, c.y - ty) < 32) ||
+      levers.some((l) => Math.hypot(l.x - tx, l.y - ty) < 28) ||
+      braziers.some((b) => Math.hypot(b.x - tx, b.y - ty) < 28) ||
+      npcs.some((n) => Math.hypot(n.x - tx, n.y - ty) < 32) ||
+      props.some((p) => Math.hypot(p.x - tx, p.y - ty) < 24) ||
+      traps.some((tr) => Math.hypot(tr.x - tx, tr.y - ty) < 38);
+    if (tooClose) continue;
+    traps.push({
+      id: `trap_hidden_${floor}_${trapsPlaced++}`,
+      x: tx,
+      y: ty,
+      kind: trapKinds[(hiddenPlaced + floor) % trapKinds.length],
+      phaseOffset: 0,
+      state: 'idle',
+      timer: 0,
+      armed: true,
+      hidden: true,
+    });
+    hiddenPlaced++;
+  }
+
+  // ── Evenly Distributed Room Patrols + Corridor Ambushes + Horde Rooms ──
+  // 1) Guarantee every non-safe room has active enemies spread across quadrants so zero rooms feel empty
+  const combatRooms = rooms.filter((r) => r !== startRoom && r !== campRoom);
+  for (const r of combatRooms) {
+    const baseCount = Math.min(5, Math.max(3, Math.floor((r.w * r.h) / 48) + (floor >= 4 ? 1 : 0)));
+    for (let i = 0; i < baseCount; i++) {
+      const ang = (i / baseCount) * Math.PI * 2 + (r.cx + r.cy) * 0.17;
+      const rx = Math.max(1.5, r.w * 0.28);
+      const ry = Math.max(1.5, r.h * 0.28);
+      const tx = Math.max(r.x + 2, Math.min(r.x + r.w - 3, Math.round(r.cx + Math.cos(ang) * rx)));
+      const ty = Math.max(r.y + 2, Math.min(r.y + r.h - 3, Math.round(r.cy + Math.sin(ang) * ry)));
+      const sx = tx * TILE + 8;
+      const sy = ty * TILE + 8;
+      if (r === farRoom && Math.hypot(sx - farRoom.cx * TILE, sy - farRoom.cy * TILE) < 26) continue;
+      enemySpawns.push({ x: sx, y: sy, isBossRoom: false, isHorde: false });
+    }
+  }
+
+  // 2) Corridor ambush/patrol squads so hallways between rooms stay lively
+  const corridorSquads: { tx: number; ty: number }[] = [];
+  const maxCorridorSquads = Math.min(28, 12 + floor * 2);
+  for (let ty = 6; ty < GRID_H - 6 && corridorSquads.length < maxCorridorSquads; ty += 2) {
+    for (let tx = 6; tx < GRID_W - 6 && corridorSquads.length < maxCorridorSquads; tx += 2) {
+      if (blueprint[ty * GRID_W + tx] === 0) continue;
+      if (inAnyRoom(tx, ty, 1)) continue;
+      const cx = tx * TILE + 8;
+      const cy = ty * TILE + 8;
+      // Keep hallways near spawn/camp safe & avoid spawning directly on visible trap tiles
+      if (Math.hypot(tx - startRoom.cx, ty - startRoom.cy) < 12) continue;
+      if (Math.hypot(tx - campRoom.cx, ty - campRoom.cy) < 10) continue;
+      if (traps.some((tr) => !tr.hidden && Math.hypot(tr.x - cx, tr.y - cy) < 28)) continue;
+      if (!corridorSquads.every((s) => Math.hypot(s.tx - tx, s.ty - ty) >= 11)) continue;
+      corridorSquads.push({ tx, ty });
+      enemySpawns.push({ x: cx, y: cy, isBossRoom: false, isHorde: false });
+      if (randFloat() < 0.45 + floor * 0.04) {
+        const ox = blueprint[ty * GRID_W + (tx + 1)] > 0 ? tx + 1 : tx;
+        const oy = ox === tx && blueprint[(ty + 1) * GRID_W + tx] > 0 ? ty + 1 : ty;
+        enemySpawns.push({ x: ox * TILE + 8, y: oy * TILE + 8, isBossRoom: false, isHorde: false });
+      }
+    }
+  }
+
+  // 3) Themed Horde Rooms spread evenly across the map
+  const hordeCandidates = combatRooms.filter((r) => r.w >= 11 && r.h >= 9);
+  const hordeRoomCount = Math.min(hordeCandidates.length, 3 + Math.floor(floor * 0.7));
+  const hordePacks = ['carrion_rat', 'bone_hound', 'skeleton', 'goblin', 'cinder_imp'];
+  for (let h = 0; h < hordeRoomCount; h++) {
+    const hr = hordeCandidates[Math.floor(((h + 1) * hordeCandidates.length) / (hordeRoomCount + 1))];
+    if (!hr) continue;
+    const packSize = Math.min(12, 7 + Math.floor(floor * 0.5));
+    const dominantKind = hordePacks[(floor + h) % hordePacks.length];
+    for (let k = 0; k < packSize; k++) {
+      const ang = (k / packSize) * Math.PI * 2;
+      const rad = 14 + (k % 3) * 12;
+      const hx = Math.max((hr.x + 2) * TILE + 8, Math.min((hr.x + hr.w - 3) * TILE + 8, hr.cx * TILE + 8 + Math.cos(ang) * rad));
+      const hy = Math.max((hr.y + 2) * TILE + 8, Math.min((hr.y + hr.h - 3) * TILE + 8, hr.cy * TILE + 8 + Math.sin(ang) * rad));
+      enemySpawns.push({
+        x: hx,
+        y: hy,
+        isBossRoom: false,
+        isHorde: true,
+        templateId: k % 4 === 0 ? undefined : dominantKind,
+      });
+    }
+  }
+
+  // 4) Evenly top up across all non-safe rooms for steady action density
+  const totalEnemies = Math.min(340, 150 + floor * 20);
+  let placed = enemySpawns.length;
+  for (let pass = 0; pass < 14 && placed < totalEnemies; pass++) {
+    for (const r of combatRooms) {
+      if (placed >= totalEnemies) break;
       const sx = randInt(r.x + 2, r.x + r.w - 3) * TILE + 8;
       const sy = randInt(r.y + 2, r.y + r.h - 3) * TILE + 8;
       if (Math.hypot(sx - farRoom.cx * TILE, sy - farRoom.cy * TILE) < 24 && r === farRoom && pass === 0) continue;
-      enemySpawns.push({ x: sx, y: sy, isBossRoom: false });
+      enemySpawns.push({ x: sx, y: sy, isBossRoom: false, isHorde: false });
       placed++;
     }
   }
@@ -554,11 +958,17 @@ export function generateDungeon(floor: number): DungeonFloor {
     braziers: [],
     npcs: [],
     props: [],
+    campfires: [],
+    traps: [],
+    puzzles: [],
     pendingChests: chests,
     pendingLevers: levers,
     pendingBraziers: braziers,
     pendingNpcs: npcs,
     pendingProps: props,
+    pendingCampfires: campfires,
+    pendingTraps: traps,
+    pendingPuzzles: puzzles,
     totalLeverCount: levers.length,
     totalRealChestCount: chests.filter((c) => !c.isTrap).length,
     totalBrazierCount: braziers.length,
@@ -590,6 +1000,9 @@ function flushPendingEntities(d: DungeonFloor): void {
   moveReady(d.pendingLevers, d.levers);
   moveReady(d.pendingBraziers, d.braziers);
   moveReady(d.pendingNpcs, d.npcs);
+  moveReady(d.pendingCampfires, d.campfires);
+  moveReady(d.pendingTraps, d.traps);
+  moveReady(d.pendingPuzzles, d.puzzles);
 }
 
 /**

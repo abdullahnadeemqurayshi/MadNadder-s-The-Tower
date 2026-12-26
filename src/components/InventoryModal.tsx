@@ -1,8 +1,13 @@
 import { useState } from 'react';
 import { ArrowUp, Sparkles, Trash2, X } from 'lucide-react';
-import { ELEMENT_META, INV_MAX, RARITY_META } from '../game/constants';
-import { getSocketImbueCost, getUpgradeCost } from '../game/loot';
-import type { ElementType, EquipSlot, HudSnapshot, Item } from '../game/types';
+import { ELEMENT_META, INV_MAX, RARITY_META, STAT_ALLOC_KEYS, STAT_ALLOC_META } from '../game/constants';
+import {
+  canEquipInSlot as canEquipGearSlot,
+  getSocketImbueCost,
+  getUpgradeCost,
+  isHeavyShield,
+} from '../game/loot';
+import type { ElementType, EquipSlot, HudSnapshot, Item, StatAllocKey } from '../game/types';
 import { CharacterPreview } from './CharacterPreview';
 import { PixelSprite } from './PixelSprite';
 import { ItemTooltipContent, TooltipShell, useHoverTooltip } from './Tooltip';
@@ -13,6 +18,7 @@ const EQUIP_SLOTS: { slot: EquipSlot; label: string }[] = [
   { slot: 'weapon', label: 'Weapon' },
   { slot: 'armor', label: 'Armor' },
   { slot: 'offhand', label: 'Off-Hand' },
+  { slot: 'boots', label: 'Boots' },
   { slot: 'ring', label: 'Ring' },
 ];
 
@@ -27,6 +33,7 @@ interface InventoryModalProps {
   onSalvage: (id: string) => void;
   onMoveItem: (fromIdx: number, toIdx: number) => void;
   onImbueSocket: (itemId: string, isEquipped: boolean, slotIndex: number, element?: ElementType) => void;
+  onAllocateStat?: (key: StatAllocKey) => void;
 }
 
 export function InventoryModal({
@@ -38,8 +45,9 @@ export function InventoryModal({
   onSalvage,
   onMoveItem,
   onImbueSocket,
+  onAllocateStat,
 }: InventoryModalProps) {
-  const [selected, setSelected] = useState<{ item: Item; equipped: boolean } | null>(null);
+  const [selected, setSelected] = useState<{ item: Item; equipped: boolean; equippedSlot?: EquipSlot } | null>(null);
   const [chosenElem, setChosenElem] = useState<ElementType>('fire');
   const [dragInfo, setDragInfo] = useState<{
     kind: 'inv' | 'equip';
@@ -67,10 +75,14 @@ export function InventoryModal({
     { label: 'Energy Regen', value: `${snap.stats.manaRegen}/s` },
   ];
 
-  // Keep selected item fresh after upgrade or socket imbue
+  // Keep selected item fresh after equip, unequip, upgrade, or socket imbue
+  const freshSelectedSlot: EquipSlot | undefined = selected
+    ? (Object.keys(snap.equipped) as EquipSlot[]).find((k) => snap.equipped[k]?.id === selected.item.id)
+    : undefined;
+  const isFreshEquipped = Boolean(freshSelectedSlot);
   const freshSelected = selected
-    ? selected.equipped
-      ? snap.equipped[selected.item.slot]
+    ? freshSelectedSlot
+      ? snap.equipped[freshSelectedSlot]
       : snap.inventory.find((i) => i.id === selected.item.id)
     : undefined;
 
@@ -87,10 +99,8 @@ export function InventoryModal({
   };
 
   const canEquipInSlot = (item: Item, targetSlot: EquipSlot): boolean => {
-    if (item.slot === targetSlot) return true;
-    if (item.isLightShield && (targetSlot === 'weapon' || targetSlot === 'offhand')) return true;
-    if (item.isSword && (targetSlot === 'weapon' || targetSlot === 'offhand')) return true;
-    return false;
+    if (targetSlot === 'offhand' && snap.offhandLockedByHeavyShield) return false;
+    return canEquipGearSlot(item, targetSlot);
   };
 
   const handleDropOnEquip = (targetSlot: EquipSlot, e: React.DragEvent) => {
@@ -151,7 +161,7 @@ export function InventoryModal({
                   {snap.classId} · Lv {snap.level}
                 </div>
                 <div className="text-[11px] text-[#a7a0c2] leading-snug">
-                  Weapons, shields, helms, armor, rings, and amulets appear live on your hero.
+                  Weapons, shields, helms, armor, boots, rings, and amulets appear live on your hero.
                 </div>
                 <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] font-mono-tab pt-0.5">
                   <span className="text-[#c494ff]">
@@ -200,6 +210,7 @@ export function InventoryModal({
               <div className="grid grid-cols-2 gap-2">
                 {EQUIP_SLOTS.map(({ slot, label }) => {
                   const item = snap.equipped[slot];
+                  const isLockedOffhand = slot === 'offhand' && !item && snap.offhandLockedByHeavyShield;
                   const isSel = freshSelected?.id === item?.id && !!item;
                   const meta = item ? RARITY_META[item.rarity] : null;
                   const canAccept = dragInfo?.kind === 'inv' && canEquipInSlot(dragInfo.item, slot);
@@ -210,6 +221,7 @@ export function InventoryModal({
                       draggable={!!item}
                       onDragStart={(e) => {
                         if (!item) return;
+                        tip.clear();
                         setDragInfo({ kind: 'equip', item, slot });
                         e.dataTransfer.setData('text/plain', item.id);
                         e.dataTransfer.effectAllowed = 'move';
@@ -227,6 +239,7 @@ export function InventoryModal({
                       onDragLeave={() => setHoverEquipSlot((prev) => (prev === slot ? null : prev))}
                       onDrop={(e) => handleDropOnEquip(slot, e)}
                       onClick={() => {
+                        tip.clear();
                         if (item) {
                           setSelected({ item, equipped: false });
                           onUnequip(slot);
@@ -242,6 +255,8 @@ export function InventoryModal({
                           ? 'bg-[#2a2346] border-[#ffd262]'
                           : canAccept
                           ? 'bg-[#1d1c38] border-[#6bb3ff]'
+                          : isLockedOffhand
+                          ? 'bg-[#151018] border-[#5a3038] opacity-65'
                           : 'bg-[#141326] border-[#332f52] hover:border-[#5b558a]'
                       }`}
                       style={item && !isSel && !isDropOver && !canAccept && meta ? { borderColor: meta.border } : undefined}
@@ -257,9 +272,29 @@ export function InventoryModal({
                         <div className="text-[9px] text-[#8d87ab]">{label}</div>
                         <div
                           className="text-[11px] font-medium truncate"
-                          style={{ color: meta ? meta.color : '#5b556b' }}
+                          style={{
+                            color: meta
+                              ? meta.color
+                              : slot === 'weapon'
+                              ? '#f2c86b'
+                              : isLockedOffhand
+                              ? '#e07a7a'
+                              : '#5b556b',
+                          }}
                         >
-                          {item ? `${item.name}${item.upgradeLevel ? ` +${item.upgradeLevel}` : ''}` : 'Empty'}
+                          {item
+                            ? `${item.name}${item.upgradeLevel ? ` +${item.upgradeLevel}` : ''}`
+                            : slot === 'weapon'
+                            ? 'Unarmed (Fists)'
+                            : slot === 'helmet'
+                            ? 'Bare Head'
+                            : slot === 'armor'
+                            ? 'Bare Torso'
+                            : slot === 'boots'
+                            ? 'Barefoot'
+                            : isLockedOffhand
+                            ? 'Locked (Shield in Main)'
+                            : 'Empty'}
                         </div>
                         {item?.sockets && item.sockets.length > 0 && (
                           <div className="flex items-center gap-1 mt-0.5">
@@ -280,7 +315,14 @@ export function InventoryModal({
             </div>
 
             <div className="border-t border-[#2e2b4d] pt-3">
-              <div className="text-xs font-medium text-[#d4cde6] mb-1.5">Character Stats</div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs font-medium text-[#d4cde6]">Character Stats</span>
+                {snap.statPoints > 0 && (
+                  <span className="text-[10px] font-mono-tab font-bold text-[#72d4ff] bg-[#142338] border border-[#3d6b99] px-1.5 py-0.5">
+                    +{snap.statPoints} Stat Pts
+                  </span>
+                )}
+              </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
                 {statsList.map((s) => (
                   <div key={s.label} className="flex justify-between py-0.5 border-b border-[#1d1a33]">
@@ -289,6 +331,42 @@ export function InventoryModal({
                   </div>
                 ))}
               </div>
+              {onAllocateStat && (
+                <div className="mt-2.5 pt-2.5 border-t border-[#24203b] space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-mono-tab">
+                    <span className="text-[#c5bed9]">Tap Stat to Allocate</span>
+                    <span className={snap.statPoints > 0 ? 'text-[#72d4ff] font-bold' : 'text-[#6d6887]'}>
+                      {snap.statPoints > 0 ? `${snap.statPoints} available` : 'Lv up for pts'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {STAT_ALLOC_KEYS.map((k) => {
+                      const meta = STAT_ALLOC_META[k];
+                      const pts = snap.allocatedStats[k] ?? 0;
+                      const canAdd = snap.statPoints > 0;
+                      return (
+                        <button
+                          key={k}
+                          type="button"
+                          disabled={!canAdd}
+                          onClick={() => onAllocateStat(k)}
+                          title={meta.desc}
+                          className={`flex items-center justify-between px-2.5 py-1.5 border text-[10px] font-mono-tab transition-colors ${
+                            canAdd
+                              ? 'bg-[#132238] border-[#4e8ec7] hover:bg-[#1b3252] hover:border-[#8be0ff] active:bg-[#24436e] cursor-pointer text-[#f5f1e8]'
+                              : 'bg-[#100e1c] border-[#252238] text-[#7c7696] cursor-default'
+                          }`}
+                        >
+                          <span style={{ color: canAdd ? meta.color : undefined }}>
+                            {meta.shortLabel} +{pts}
+                          </span>
+                          <span className={`font-bold text-xs ${canAdd ? 'text-[#72d4ff]' : 'text-[#433e59]'}`}>+</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -327,6 +405,7 @@ export function InventoryModal({
                       key={item.id}
                       draggable
                       onDragStart={(e) => {
+                        tip.clear();
                         setDragInfo({ kind: 'inv', item, invIdx: idx });
                         e.dataTransfer.setData('text/plain', item.id);
                         e.dataTransfer.effectAllowed = 'move';
@@ -344,6 +423,7 @@ export function InventoryModal({
                       onDragLeave={() => setHoverInvIdx((prev) => (prev === idx ? null : prev))}
                       onDrop={(e) => handleDropOnInv(idx, e)}
                       onClick={() => {
+                        tip.clear();
                         setSelected({ item, equipped: true });
                         onEquip(item.id);
                       }}
@@ -474,7 +554,7 @@ export function InventoryModal({
                                 onClick={() =>
                                   onImbueSocket(
                                     freshSelected.id,
-                                    selected.equipped,
+                                    isFreshEquipped,
                                     sk.slotIndex,
                                     sk.slotIndex === 0 ? chosenElem : undefined
                                   )
@@ -492,20 +572,44 @@ export function InventoryModal({
                   )}
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {!selected.equipped ? (
-                      <button
-                        onClick={() => {
-                          onEquip(freshSelected.id);
-                          setSelected(null);
-                        }}
-                        className="px-4 py-1.5 snes-btn-gold text-xs font-semibold cursor-pointer"
-                      >
-                        Equip
-                      </button>
+                    {!isFreshEquipped ? (
+                      isHeavyShield(freshSelected) || freshSelected.isLightShield || (canEquipGearSlot(freshSelected, 'weapon') && canEquipGearSlot(freshSelected, 'offhand')) ? (
+                        <>
+                          <button
+                            onClick={() => {
+                              onEquip(freshSelected.id, 'weapon');
+                              setSelected(null);
+                            }}
+                            className="px-3.5 py-1.5 snes-btn-gold text-xs font-semibold cursor-pointer"
+                          >
+                            {freshSelected.weaponType === 'shield' ? 'Equip Main Hand (Bash)' : 'Equip Main Hand'}
+                          </button>
+                          <button
+                            disabled={snap.offhandLockedByHeavyShield}
+                            onClick={() => {
+                              onEquip(freshSelected.id, 'offhand');
+                              setSelected(null);
+                            }}
+                            className="px-3.5 py-1.5 snes-btn-slate disabled:opacity-40 text-xs font-semibold cursor-pointer"
+                          >
+                            Equip Off-Hand
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          onClick={() => {
+                            onEquip(freshSelected.id);
+                            setSelected(null);
+                          }}
+                          className="px-4 py-1.5 snes-btn-gold text-xs font-semibold cursor-pointer"
+                        >
+                          Equip
+                        </button>
+                      )
                     ) : (
                       <button
                         onClick={() => {
-                          onUnequip(freshSelected.slot);
+                          onUnequip(freshSelectedSlot ?? freshSelected.slot);
                           setSelected(null);
                         }}
                         className="px-4 py-1.5 snes-btn-slate text-xs font-medium cursor-pointer"
@@ -515,7 +619,7 @@ export function InventoryModal({
                     )}
 
                     <button
-                      onClick={() => onUpgrade(freshSelected.id, selected.equipped)}
+                      onClick={() => onUpgrade(freshSelected.id, isFreshEquipped)}
                       disabled={snap.gold < getUpgradeCost(freshSelected)}
                       className="flex items-center gap-1.5 px-3.5 py-1.5 snes-btn-royal disabled:opacity-40 text-xs font-medium cursor-pointer"
                     >
@@ -523,7 +627,7 @@ export function InventoryModal({
                       Upgrade ({getUpgradeCost(freshSelected)}g)
                     </button>
 
-                    {!selected.equipped && (
+                    {!isFreshEquipped && (
                       <button
                         onClick={() => {
                           onSalvage(freshSelected.id);

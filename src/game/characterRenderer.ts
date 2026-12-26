@@ -1,5 +1,5 @@
 import { ELEMENT_META, RARITY_META } from './constants';
-import { getWeaponSocketModifiers } from './loot';
+import { getWeaponSocketModifiers, isRangedWeapon } from './loot';
 import type { ClassId, ElementType, EquipSlot, Item, Rarity } from './types';
 
 export interface HeroRenderState {
@@ -204,81 +204,142 @@ function drawBoot(
   ctx.restore();
 }
 
+function drawBareFoot(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  skinMid: string,
+  skinDeep: string,
+  skinHi: string,
+  tilt: number
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(tilt);
+
+  // Breeches cuff above bare calf
+  drawOutlinedPoly(
+    ctx,
+    [
+      [-1.8, -4.4],
+      [1.7, -4.4],
+      [1.4, -2.1],
+      [-1.5, -2.1],
+    ],
+    '#4a3c32',
+    INK,
+    1.0
+  );
+
+  // Bare calf & ankle
+  drawOutlinedPoly(
+    ctx,
+    [
+      [-1.4, -2.1],
+      [1.3, -2.1],
+      [1.2, 0.4],
+      [-1.4, 0.4],
+    ],
+    skinMid,
+    INK,
+    1.0
+  );
+
+  // Bare foot contour
+  drawOutlinedPoly(
+    ctx,
+    [
+      [-1.6, 0.2],
+      [1.2, 0.2],
+      [2.8, 1.1],
+      [2.8, 2.2],
+      [-1.8, 2.2],
+    ],
+    skinMid,
+    INK,
+    1.0
+  );
+  ctx.fillStyle = skinHi;
+  ctx.fillRect(-0.8, 0.5, 1.8, 0.7);
+  ctx.fillStyle = skinDeep;
+  ctx.fillRect(-1.5, 1.5, 3.8, 0.5);
+  ctx.restore();
+}
+
 function drawWeapon(
   ctx: CanvasRenderingContext2D,
   weapon: Item | undefined,
-  classId: ClassId,
+  _classId: ClassId,
   element: ElementType | null,
   t: number
 ): void {
-  const spriteKey =
-    weapon?.spriteKey ??
-    (classId === 'mage' ? 'item_staff' : classId === 'rogue' ? 'item_dagger' : 'item_sword');
-  const ramp = rarityRamp(weapon?.rarity);
+  // Unarmed: no phantom weapon drawn (character fights with bare clenched fists!)
+  if (!weapon) return;
+
+  const spriteKey = weapon.spriteKey;
+  const ramp = rarityRamp(weapon.rarity);
   const elemMeta = element ? ELEMENT_META[element] : null;
   const edgeGlow =
     elemMeta?.bladeTint ??
-    (weapon?.rarity === 'boss' || weapon?.rarity === 'mythic' ? ramp.spec : null);
+    (weapon.rarity === 'boss' || weapon.rarity === 'mythic' ? ramp.spec : null);
 
-  if (spriteKey === 'item_staff') {
-    // Ornate filigree Arcane Staff / Scepter
-    drawCapsule(ctx, -1.0, -13.5, 2.0, 20.5, 0.8, '#5a3820', INK, 1.0);
+  if (spriteKey === 'item_staff' || spriteKey === 'item_wand') {
+    const isWand = spriteKey === 'item_wand' || weapon.weaponType === 'wand';
+    const topY = isWand ? -10.5 : -13.5;
+    const len = isWand ? 15 : 20.5;
+    // Ornate filigree Arcane Staff / Wand
+    drawCapsule(ctx, -1.0, topY, 2.0, len, 0.8, '#5a3820', INK, 1.0);
     ctx.fillStyle = '#8d5b34';
-    ctx.fillRect(-0.5, -12.5, 0.7, 18.5);
-    // Gold filigree collars
-    drawCapsule(ctx, -1.45, -7, 2.9, 1.6, 0.5, ramp.trim, INK, 0.8);
-    drawCapsule(ctx, -1.45, 2, 2.9, 1.6, 0.5, ramp.trim, INK, 0.8);
-    // Curved crescent cradle at crown
+    ctx.fillRect(-0.5, topY + 1, 0.7, len - 2);
+    if (!isWand) {
+      drawCapsule(ctx, -1.45, -7, 2.9, 1.6, 0.5, ramp.trim, INK, 0.8);
+      drawCapsule(ctx, -1.45, 2, 2.9, 1.6, 0.5, ramp.trim, INK, 0.8);
+    }
     drawOutlinedPoly(
       ctx,
       [
-        [-0.8, -12.5],
-        [-3.8, -15.5],
-        [-2.8, -19.5],
-        [-1.3, -18.2],
-        [-2.1, -15.8],
-        [0, -14.2],
-        [2.1, -15.8],
-        [1.3, -18.2],
-        [2.8, -19.5],
-        [3.8, -15.5],
-        [0.8, -12.5],
+        [-0.8, topY + 1],
+        [-3.4, topY - 2.2],
+        [-2.4, topY - 5.6],
+        [-1.1, topY - 4.5],
+        [-1.8, topY - 2.5],
+        [0, topY - 1.0],
+        [1.8, topY - 2.5],
+        [1.1, topY - 4.5],
+        [2.4, topY - 5.6],
+        [3.4, topY - 2.2],
+        [0.8, topY + 1],
       ],
       ramp.mid,
       INK,
-      1.0
+      0.95
     );
-    ctx.fillStyle = ramp.hi;
-    ctx.fillRect(-2.7, -18.2, 0.9, 2.8);
-    ctx.fillRect(1.8, -18.2, 0.9, 2.8);
-
-    // Floating animated crystal core
     const bob = Math.sin(t * 5.2) * 0.7;
     const orbCol =
       elemMeta?.color ??
-      (weapon?.rarity === 'boss'
+      (weapon.rarity === 'boss'
         ? '#ff8c2b'
-        : weapon?.rarity === 'mythic'
+        : weapon.rarity === 'mythic'
         ? '#ff5fa2'
         : '#6bcaff');
     ctx.save();
     ctx.globalAlpha = 0.35 + Math.sin(t * 7) * 0.14;
-    const g = ctx.createRadialGradient(0, -16.8 + bob, 0.5, 0, -16.8 + bob, 5.2);
+    const g = ctx.createRadialGradient(0, topY - 3.3 + bob, 0.5, 0, topY - 3.3 + bob, 5.2);
     g.addColorStop(0, orbCol);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
-    ctx.arc(0, -16.8 + bob, 5.2, 0, Math.PI * 2);
+    ctx.arc(0, topY - 3.3 + bob, 5.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
     drawOutlinedPoly(
       ctx,
       [
-        [0, -19.2 + bob],
-        [2.1, -16.8 + bob],
-        [0, -14.4 + bob],
-        [-2.1, -16.8 + bob],
+        [0, topY - 5.6 + bob],
+        [2.0, topY - 3.3 + bob],
+        [0, topY - 1.0 + bob],
+        [-2.0, topY - 3.3 + bob],
       ],
       orbCol,
       INK,
@@ -286,12 +347,96 @@ function drawWeapon(
     );
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(-0.6, -17.4 + bob, 0.65, 0, Math.PI * 2);
+    ctx.arc(-0.5, topY - 3.8 + bob, 0.6, 0, Math.PI * 2);
     ctx.fill();
+  } else if (weapon.weaponType === 'bow' || spriteKey === 'item_bow') {
+    // Curved yew/obsidian warbow with taut string & nocked arrow
+    ctx.save();
+    ctx.translate(1.2, -3.5);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.arc(-2.5, 0, 8.5, -1.25, 1.25);
+    ctx.stroke();
+    ctx.strokeStyle = ramp.trim;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(-2.5, 0, 8.5, -1.25, 1.25);
+    ctx.stroke();
+    // Bowstring
+    ctx.strokeStyle = '#e8eff7';
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(0.2, -8.0);
+    ctx.lineTo(-1.8, 0);
+    ctx.lineTo(0.2, 8.0);
+    ctx.stroke();
+    // Nocked arrow
+    ctx.strokeStyle = '#c9a66b';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(-1.6, 0);
+    ctx.lineTo(8.5, 0);
+    ctx.stroke();
+    ctx.fillStyle = edgeGlow ?? '#eef4ff';
+    ctx.beginPath();
+    ctx.moveTo(10.5, 0);
+    ctx.lineTo(7.2, -1.7);
+    ctx.lineTo(7.2, 1.7);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else if (weapon.weaponType === 'crossbow' || spriteKey === 'item_crossbow') {
+    // Heavy Siege Crossbow pointed forward
+    ctx.save();
+    ctx.translate(2.5, -2.5);
+    drawCapsule(ctx, -3.5, -1.1, 10.5, 2.2, 0.7, '#6b4022', INK, 0.95);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(4.2, -6.2);
+    ctx.quadraticCurveTo(7.2, 0, 4.2, 6.2);
+    ctx.stroke();
+    ctx.strokeStyle = ramp.mid;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(4.2, -6.2);
+    ctx.quadraticCurveTo(7.2, 0, 4.2, 6.2);
+    ctx.stroke();
+    // Loaded iron bolt
+    ctx.fillStyle = edgeGlow ?? '#eef4ff';
+    ctx.fillRect(-1.5, -0.5, 9.2, 1.0);
+    ctx.restore();
+  } else if (weapon.weaponType === 'shield' || spriteKey === 'item_shield' || spriteKey === 'item_round_shield' || spriteKey === 'item_square_shield') {
+    // Shield wielded in MAIN HAND for Shield Bash!
+    const isHeavy = weapon.gearClass === 'heavy';
+    const wHalf = isHeavy ? 5.2 : 4.2;
+    const hTop = isHeavy ? -6.4 : -4.8;
+    const hBot = isHeavy ? 7.4 : 5.4;
+    ctx.save();
+    ctx.translate(1.8, -3.5);
+    drawOutlinedPoly(
+      ctx,
+      [
+        [-wHalf, hTop],
+        [wHalf, hTop],
+        [wHalf - 0.3, 1.0],
+        [0, hBot],
+        [-wHalf + 0.3, 1.0],
+      ],
+      ramp.mid,
+      INK,
+      1.2
+    );
+    ctx.fillStyle = ramp.lo;
+    ctx.fillRect(-wHalf + 1.4, hTop + 1.4, wHalf * 2 - 2.8, isHeavy ? 7.5 : 5.5);
+    ctx.fillStyle = ramp.trim;
+    ctx.fillRect(-0.85, hTop + 1.2, 1.7, hBot - hTop - 2.4);
+    ctx.fillRect(-wHalf + 1.5, -0.8, wHalf * 2 - 3.0, 1.6);
+    ctx.restore();
   } else if (spriteKey === 'item_dagger') {
     // Sleek curved assassin leaf-dagger
     drawCapsule(ctx, -1.0, 0.0, 2.0, 4.0, 0.6, '#4f331e', INK, 0.9);
-    // Pommel jewel
     ctx.beginPath();
     ctx.arc(0, 4.2, 1.1, 0, Math.PI * 2);
     ctx.fillStyle = ramp.trim;
@@ -299,7 +444,6 @@ function drawWeapon(
     ctx.strokeStyle = INK;
     ctx.lineWidth = 0.8;
     ctx.stroke();
-    // Swept crossguard
     drawOutlinedPoly(
       ctx,
       [
@@ -316,7 +460,6 @@ function drawWeapon(
       INK,
       0.85
     );
-    // Curved tapered blade
     drawOutlinedPoly(
       ctx,
       [
@@ -330,7 +473,6 @@ function drawWeapon(
       INK,
       1.0
     );
-    // Specular blade ridge
     ctx.fillStyle = edgeGlow ?? ramp.spec;
     ctx.beginPath();
     ctx.moveTo(-0.7, -1.4);
@@ -340,18 +482,19 @@ function drawWeapon(
     ctx.closePath();
     ctx.fill();
   } else {
-    // Ornate Knight Longsword / Boss Greatsword with fuller groove & winged crossguard
+    // Ornate Knight Longsword / Mace / Halberd / Spear / Zweihander
     const isHeavy =
-      weapon?.rarity === 'boss' || weapon?.rarity === 'mythic' || weapon?.rarity === 'legendary';
+      weapon.rarity === 'boss' ||
+      weapon.rarity === 'mythic' ||
+      weapon.rarity === 'legendary' ||
+      weapon.gearClass === 'twohanded';
     const bw = isHeavy ? 2.4 : 1.85;
-    const bl = isHeavy ? 17.5 : 14.5;
+    const bl = weapon.weaponType === 'spear' || weapon.weaponType === 'halberd' ? 19.5 : isHeavy ? 17.5 : 14.5;
 
-    // Leather-wrapped hilt
     drawCapsule(ctx, -1.0, 0, 2.0, 4.4, 0.6, '#4f311d', INK, 0.95);
     ctx.fillStyle = ramp.trim;
     ctx.fillRect(-0.9, 1.3, 1.8, 0.55);
     ctx.fillRect(-0.9, 2.8, 1.8, 0.55);
-    // Faceted pommel
     drawOutlinedPoly(
       ctx,
       [
@@ -365,7 +508,6 @@ function drawWeapon(
       0.85
     );
 
-    // Tapered double-edged blade
     drawOutlinedPoly(
       ctx,
       [
@@ -379,7 +521,6 @@ function drawWeapon(
       INK,
       1.05
     );
-    // Right shadowed bevel
     ctx.fillStyle = ramp.lo;
     ctx.beginPath();
     ctx.moveTo(0, -1.5);
@@ -388,7 +529,6 @@ function drawWeapon(
     ctx.lineTo(0, -bl - 1.2);
     ctx.closePath();
     ctx.fill();
-    // Left bright specular bevel
     ctx.fillStyle = edgeGlow ?? ramp.spec;
     ctx.beginPath();
     ctx.moveTo(-bw * 0.82, -1.5);
@@ -397,11 +537,9 @@ function drawWeapon(
     ctx.lineTo(-bw * 0.62, -bl + 2.8);
     ctx.closePath();
     ctx.fill();
-    // Central dark fuller groove
     ctx.fillStyle = ramp.deep;
     ctx.fillRect(-0.35, -bl + 4.5, 0.7, bl - 7);
 
-    // Winged gilded crossguard
     drawOutlinedPoly(
       ctx,
       [
@@ -418,7 +556,6 @@ function drawWeapon(
       INK,
       0.95
     );
-    // Small hilt gem
     ctx.fillStyle = elemMeta?.color ?? ramp.spec;
     ctx.beginPath();
     ctx.arc(0, -0.9, 0.85, 0, Math.PI * 2);
@@ -445,39 +582,40 @@ function drawWeapon(
 function drawOffhand(
   ctx: CanvasRenderingContext2D,
   offhand: Item | undefined,
-  classId: ClassId,
+  _classId: ClassId,
   t: number
 ): void {
-  if (!offhand && classId === 'warrior') {
-    // Still render nothing if warrior unequips shield
-    return;
-  }
-  if (!offhand && classId !== 'rogue') return;
-  const key = offhand?.spriteKey ?? (classId === 'rogue' ? 'item_dagger' : 'item_shield');
-  const ramp = rarityRamp(offhand?.rarity);
+  // Never draw a phantom offhand item if nothing is equipped!
+  if (!offhand) return;
+  const key = offhand.spriteKey;
+  const ramp = rarityRamp(offhand.rarity);
 
-  if (key === 'item_shield') {
-    // Curved medieval heater shield with beveled rim & crest
+  if (key === 'item_shield' || key === 'item_round_shield' || key === 'item_square_shield' || offhand.weaponType === 'shield') {
+    const isHeavy = offhand.gearClass === 'heavy';
+    const wHalf = isHeavy ? 5.1 : 4.4;
+    const hTop = isHeavy ? -6.2 : -5.2;
+    const hBot = isHeavy ? 7.2 : 6.2;
+    // Curved medieval heater / tower shield with beveled rim & crest
     ctx.beginPath();
-    ctx.moveTo(-4.4, -5.2);
-    ctx.lineTo(4.4, -5.2);
-    ctx.lineTo(4.2, 0.2);
-    ctx.quadraticCurveTo(3.5, 4.4, 0, 6.2);
-    ctx.quadraticCurveTo(-3.5, 4.4, -4.2, 0.2);
+    ctx.moveTo(-wHalf, hTop);
+    ctx.lineTo(wHalf, hTop);
+    ctx.lineTo(wHalf - 0.2, 0.2);
+    ctx.quadraticCurveTo(wHalf - 0.9, hBot - 1.6, 0, hBot);
+    ctx.quadraticCurveTo(-wHalf + 0.9, hBot - 1.6, -wHalf + 0.2, 0.2);
     ctx.closePath();
     ctx.fillStyle = ramp.mid;
     ctx.fill();
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = isHeavy ? 1.45 : 1.2;
     ctx.strokeStyle = INK;
     ctx.stroke();
 
     // Inner painted field
     ctx.beginPath();
-    ctx.moveTo(-3.2, -4.0);
-    ctx.lineTo(3.2, -4.0);
-    ctx.lineTo(3.0, 0.0);
-    ctx.quadraticCurveTo(2.4, 3.3, 0, 4.8);
-    ctx.quadraticCurveTo(-2.4, 3.3, -3.0, 0.0);
+    ctx.moveTo(-wHalf + 1.2, hTop + 1.2);
+    ctx.lineTo(wHalf - 1.2, hTop + 1.2);
+    ctx.lineTo(wHalf - 1.4, 0.0);
+    ctx.quadraticCurveTo(wHalf - 2.0, hBot - 2.6, 0, hBot - 1.4);
+    ctx.quadraticCurveTo(-wHalf + 2.0, hBot - 2.6, -wHalf + 1.4, 0.0);
     ctx.closePath();
     ctx.fillStyle = ramp.lo;
     ctx.fill();
@@ -485,19 +623,19 @@ function drawOffhand(
     // Left sunlit facet
     ctx.fillStyle = ramp.hi;
     ctx.beginPath();
-    ctx.moveTo(-3.1, -3.9);
-    ctx.lineTo(0, -3.9);
-    ctx.lineTo(0, 4.6);
-    ctx.quadraticCurveTo(-2.3, 3.2, -2.9, 0.0);
+    ctx.moveTo(-wHalf + 1.3, hTop + 1.3);
+    ctx.lineTo(0, hTop + 1.3);
+    ctx.lineTo(0, hBot - 1.6);
+    ctx.quadraticCurveTo(-wHalf + 2.1, hBot - 2.8, -wHalf + 1.5, 0.0);
     ctx.closePath();
     ctx.fill();
 
     // Gilded cross emblem
     ctx.fillStyle = ramp.trim;
-    ctx.fillRect(-0.75, -3.8, 1.5, 8.2);
-    ctx.fillRect(-2.7, -0.75, 5.4, 1.5);
+    ctx.fillRect(-0.75, hTop + 1.4, 1.5, hBot - hTop - 2.8);
+    ctx.fillRect(-wHalf + 1.7, -0.75, wHalf * 2 - 3.4, 1.5);
     ctx.fillStyle = ramp.spec;
-    ctx.fillRect(-0.4, -3.5, 0.5, 7.2);
+    ctx.fillRect(-0.4, hTop + 1.7, 0.5, hBot - hTop - 3.4);
   } else if (key === 'item_staff') {
     // Floating ornate arcane grimoire
     const bob = Math.sin(t * 4.4) * 1.3;
@@ -579,15 +717,23 @@ export function drawArticulatedHero(ctx: CanvasRenderingContext2D, st: HeroRende
     walk * 0.095 +
     (st.attackProgress > 0 ? Math.sin(st.attackProgress * Math.PI) * 0.2 : 0);
 
-  // Smooth windup -> snap slash -> soft follow-through weapon arc
+  // Smooth windup -> snap slash / punch / ranged aim driven dynamically by equipped weapon!
+  const weaponEquipped = st.equipped.weapon;
+  const unarmed = !weaponEquipped;
+  const rangedMode = isRangedWeapon(weaponEquipped);
+  const punchReach = unarmed && st.attackProgress > 0 ? Math.sin(st.attackProgress * Math.PI) * 5.2 : 0;
+
   let swingAngle =
-    (st.classId === 'mage' ? 0.14 : st.classId === 'rogue' ? 0.52 : 0.34) +
+    (unarmed ? 0.55 : rangedMode ? 0.14 : st.classId === 'rogue' ? 0.52 : 0.34) +
     Math.sin(st.worldTime * 2.5) * 0.045 +
     Math.cos(p) * 0.14 * walk;
 
   if (st.attackProgress > 0) {
     const ap = st.attackProgress;
-    if (st.classId === 'mage') {
+    if (unarmed) {
+      // Crisp straight boxer jab forward!
+      swingAngle = 0.55 - Math.sin(ap * Math.PI) * 1.45;
+    } else if (rangedMode) {
       swingAngle = -0.35 + Math.sin(ap * Math.PI) * 0.92;
     } else if (ap < 0.24) {
       swingAngle = -1.05 * (ap / 0.24);
@@ -615,76 +761,134 @@ export function drawArticulatedHero(ctx: CanvasRenderingContext2D, st: HeroRende
   if (st.smokeVeil) ctx.globalAlpha = 0.48;
   ctx.scale(st.facing, 1);
 
-  // 1) Sculpted billowing cloak behind torso
+  const hasArmor = !!st.equipped.armor;
+  const hasHelm = !!st.equipped.helmet;
+  const hasBoots = !!st.equipped.boots;
+  const bootDefault: Ramp =
+    st.equipped.boots?.spriteKey === 'item_greaves'
+      ? { deep: '#242938', lo: '#485269', mid: '#8591ab', hi: '#c4cee0', spec: '#eef3fc', trim: '#d9ab55' }
+      : { deep: '#291a11', lo: '#573724', mid: '#855336', hi: '#b8784e', spec: '#e3ac82', trim: '#d9ab55' };
+  const bootRamp = rarityRamp(st.equipped.boots?.rarity, bootDefault);
+
+  // 1) Sculpted billowing cloak behind torso (only when armor is equipped)
   const wind =
     walk * 4.4 + Math.sin(st.worldTime * (st.moving ? 8.5 : 2.8)) * (st.moving ? 1.9 : 0.75);
-  ctx.beginPath();
-  ctx.moveTo(-3.4, -9.8 + bob);
-  ctx.quadraticCurveTo(-8.2 - wind * 0.55, -3.5 + bob * 0.5, -9.5 - wind * 0.78, 3.4 + bob * 0.25);
-  ctx.quadraticCurveTo(-5.2 - wind * 0.3, 4.9 + bob * 0.2, -1.8, 3.6 + bob * 0.2);
-  ctx.lineTo(1.8, -6.5 + bob);
-  ctx.closePath();
-  ctx.fillStyle = pal.cloakMain;
-  ctx.fill();
-  ctx.lineWidth = 1.2;
-  ctx.lineJoin = 'round';
-  ctx.strokeStyle = INK;
-  ctx.stroke();
+  if (hasArmor) {
+    ctx.beginPath();
+    ctx.moveTo(-3.4, -9.8 + bob);
+    ctx.quadraticCurveTo(-8.2 - wind * 0.55, -3.5 + bob * 0.5, -9.5 - wind * 0.78, 3.4 + bob * 0.25);
+    ctx.quadraticCurveTo(-5.2 - wind * 0.3, 4.9 + bob * 0.2, -1.8, 3.6 + bob * 0.2);
+    ctx.lineTo(1.8, -6.5 + bob);
+    ctx.closePath();
+    ctx.fillStyle = pal.cloakMain;
+    ctx.fill();
+    ctx.lineWidth = 1.2;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = INK;
+    ctx.stroke();
 
-  // Cloak shadow fold & rim highlight
-  ctx.fillStyle = pal.cloakLo;
-  ctx.beginPath();
-  ctx.moveTo(-2.2, -6 + bob);
-  ctx.quadraticCurveTo(-5.4 - wind * 0.35, -1, -5.8 - wind * 0.45, 3.6);
-  ctx.lineTo(-2.2, 3.2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = pal.cloakHi;
-  ctx.lineWidth = 0.9;
-  ctx.beginPath();
-  ctx.moveTo(-3.2, -8.8 + bob);
-  ctx.quadraticCurveTo(-7.2 - wind * 0.48, -3.2 + bob * 0.5, -8.4 - wind * 0.65, 2.2);
-  ctx.stroke();
+    // Cloak shadow fold & rim highlight
+    ctx.fillStyle = pal.cloakLo;
+    ctx.beginPath();
+    ctx.moveTo(-2.2, -6 + bob);
+    ctx.quadraticCurveTo(-5.4 - wind * 0.35, -1, -5.8 - wind * 0.45, 3.6);
+    ctx.lineTo(-2.2, 3.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = pal.cloakHi;
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(-3.2, -8.8 + bob);
+    ctx.quadraticCurveTo(-7.2 - wind * 0.48, -3.2 + bob * 0.5, -8.4 - wind * 0.65, 2.2);
+    ctx.stroke();
+  }
 
-  // 2) Back Leg + Grounded Boot
-  drawBoot(
-    ctx,
-    -2.2 + backSwing,
-    2.6 - backLift,
-    pal.armor.lo,
-    pal.armor.mid,
-    '#302016',
-    '#523828',
-    -Math.sin(p) * 0.14 * walk
-  );
+  // 2) Back Leg + Grounded Boot (or Bare Foot!)
+  if (hasBoots) {
+    drawBoot(
+      ctx,
+      -2.2 + backSwing,
+      2.6 - backLift,
+      bootRamp.lo,
+      bootRamp.mid,
+      bootRamp.deep,
+      bootRamp.hi,
+      -Math.sin(p) * 0.14 * walk
+    );
+  } else {
+    drawBareFoot(ctx, -2.2 + backSwing, 2.6 - backLift, skinMid, skinDeep, skinHi, -Math.sin(p) * 0.14 * walk);
+  }
 
   // 3) Back Arm + Offhand Gear (Shield / Grimoire / Dirk)
   const backArmSwing = -Math.sin(p) * 2.0 * walk;
   ctx.save();
   ctx.translate(-5.1 + backArmSwing * 0.45, -5.2 + bob);
   ctx.rotate(-0.18 + backArmSwing * 0.08);
-  drawCapsule(ctx, -1.6, -2.0, 3.2, 5.4, 1.3, pal.armor.lo, INK, 1.05);
+  drawCapsule(ctx, -1.6, -2.0, 3.2, 5.4, 1.3, hasArmor ? pal.armor.lo : skinDeep, INK, 1.05);
   drawOffhand(ctx, st.equipped.offhand, st.classId, st.worldTime);
   ctx.restore();
 
-  // 4) Front Leg + Grounded Boot
-  drawBoot(
-    ctx,
-    1.8 + frontSwing,
-    2.8 - frontLift,
-    pal.armor.mid,
-    pal.armor.hi,
-    '#3d291d',
-    '#6b4a35',
-    Math.sin(p) * 0.14 * walk
-  );
+  // 4) Front Leg + Grounded Boot (or Bare Foot!)
+  if (hasBoots) {
+    drawBoot(
+      ctx,
+      1.8 + frontSwing,
+      2.8 - frontLift,
+      bootRamp.mid,
+      bootRamp.hi,
+      bootRamp.lo,
+      bootRamp.spec,
+      Math.sin(p) * 0.14 * walk
+    );
+  } else {
+    drawBareFoot(ctx, 1.8 + frontSwing, 2.8 - frontLift, skinMid, skinDeep, skinHi, Math.sin(p) * 0.14 * walk);
+  }
 
   // 5) Upper Body rig (torso, surcoat/robe, pauldrons, head, headgear)
   ctx.save();
   ctx.translate(0, bob);
   ctx.rotate(bodyLean);
 
-  if (st.classId === 'mage') {
+  if (!hasArmor) {
+    // Bare Upper Torso + Simple Cloth Breeches
+    drawOutlinedPoly(
+      ctx,
+      [
+        [-4.6, -9.4],
+        [4.6, -9.4],
+        [3.5, -2.0],
+        [-3.5, -2.0],
+      ],
+      skinMid,
+      INK,
+      1.15
+    );
+    // Warm sunlit chest contour & pectoral/rib definition
+    ctx.fillStyle = skinHi;
+    ctx.beginPath();
+    ctx.ellipse(-1.4, -7.2, 1.9, 1.4, -0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = skinDeep;
+    ctx.fillRect(0.2, -8.4, 0.8, 3.2);
+    ctx.fillRect(-3.0, -5.8, 6.0, 0.7);
+    ctx.fillStyle = 'rgba(130,72,42,0.34)';
+    ctx.fillRect(1.5, -9.0, 2.1, 6.5);
+
+    // Simple linen/cloth waist wrap & leather belt
+    drawOutlinedPoly(
+      ctx,
+      [
+        [-3.7, -2.0],
+        [3.7, -2.0],
+        [4.1, 1.3],
+        [-4.1, 1.3],
+      ],
+      '#4a3c32',
+      INK,
+      1.0
+    );
+    drawCapsule(ctx, -3.9, -2.6, 7.8, 1.5, 0.4, '#5e4229', INK, 0.85);
+  } else if (st.classId === 'mage') {
     // Tapered royal robe skirt & layered upper tunic
     drawOutlinedPoly(
       ctx,
@@ -813,37 +1017,39 @@ export function drawArticulatedHero(ctx: CanvasRenderingContext2D, st: HeroRende
     ctx.fillRect(-0.55, -7.0, 0.75, 0.75);
   }
 
-  // Layered curved shoulder pauldrons
-  drawOutlinedPoly(
-    ctx,
-    [
-      [-6.5, -8.4],
-      [-5.6, -10.5],
-      [-2.8, -9.8],
-      [-3.1, -6.6],
-      [-6.2, -6.4],
-    ],
-    pal.armor.mid,
-    INK,
-    1.1
-  );
-  ctx.fillStyle = pal.armor.hi;
-  ctx.beginPath();
-  ctx.arc(-4.7, -8.8, 1.3, Math.PI, Math.PI * 1.9);
-  ctx.fill();
-  drawOutlinedPoly(
-    ctx,
-    [
-      [6.3, -8.4],
-      [5.5, -10.3],
-      [2.8, -9.8],
-      [3.1, -6.8],
-      [6.0, -6.6],
-    ],
-    pal.armor.lo,
-    INK,
-    1.05
-  );
+  // Layered curved shoulder pauldrons (only when armor is equipped)
+  if (hasArmor) {
+    drawOutlinedPoly(
+      ctx,
+      [
+        [-6.5, -8.4],
+        [-5.6, -10.5],
+        [-2.8, -9.8],
+        [-3.1, -6.6],
+        [-6.2, -6.4],
+      ],
+      pal.armor.mid,
+      INK,
+      1.1
+    );
+    ctx.fillStyle = pal.armor.hi;
+    ctx.beginPath();
+    ctx.arc(-4.7, -8.8, 1.3, Math.PI, Math.PI * 1.9);
+    ctx.fill();
+    drawOutlinedPoly(
+      ctx,
+      [
+        [6.3, -8.4],
+        [5.5, -10.3],
+        [2.8, -9.8],
+        [3.1, -6.8],
+        [6.0, -6.6],
+      ],
+      pal.armor.lo,
+      INK,
+      1.05
+    );
+  }
 
   // Neck shadow
   ctx.fillStyle = skinDeep;
@@ -880,9 +1086,32 @@ export function drawArticulatedHero(ctx: CanvasRenderingContext2D, st: HeroRende
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0.4, -13.3, 0.6, 0.65);
 
-  // Class-iconic Sculpted Headgear / Equipped Helmet
-  const hasHelm = !!st.equipped.helmet;
-  if (st.classId === 'warrior' || hasHelm) {
+  // Equipped Helmet vs Bare Head with sculpted natural hair
+  if (!hasHelm) {
+    // Bare head with class-distinct sculpted hair silhouette
+    ctx.beginPath();
+    ctx.moveTo(-4.3, -13.6);
+    ctx.quadraticCurveTo(-4.6, -18.7, 0, -18.7);
+    ctx.quadraticCurveTo(4.6, -18.6, 4.2, -14.8);
+    ctx.lineTo(2.4, -15.4);
+    ctx.quadraticCurveTo(0.2, -15.6, -1.9, -14.6);
+    ctx.lineTo(-2.8, -12.6);
+    ctx.closePath();
+    ctx.fillStyle = pal.hair;
+    ctx.fill();
+    ctx.lineWidth = 1.05;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+
+    // Hair tufts / locks
+    if (st.classId === 'warrior') {
+      drawOutlinedPoly(ctx, [[-3.8, -16.6], [-2.2, -19.2], [0.4, -18.4], [2.4, -19.0], [3.6, -16.2]], pal.hair, INK, 0.9);
+    } else if (st.classId === 'mage') {
+      drawOutlinedPoly(ctx, [[-4.4, -15.0], [-4.8, -11.4], [-3.2, -11.6], [-3.2, -14.8]], pal.hair, INK, 0.85);
+    } else {
+      drawOutlinedPoly(ctx, [[0.5, -16.4], [4.4, -15.4], [2.5, -14.4]], pal.hair, INK, 0.85);
+    }
+  } else if (st.classId === 'warrior' || st.equipped.helmet?.gearClass === 'heavy' || st.equipped.helmet?.gearClass === 'medium') {
     // Sweeping horsehair plume on Warrior
     if (st.classId === 'warrior') {
       const plumeSway = walk * 2.2 + Math.sin(st.worldTime * 5.2) * 0.7;
@@ -942,7 +1171,7 @@ export function drawArticulatedHero(ctx: CanvasRenderingContext2D, st: HeroRende
     // Broad-brimmed curved wizard hat with glowing gold starband
     ctx.beginPath();
     ctx.ellipse(0, -15.2, 7.6, 2.1, -0.06, 0, Math.PI * 2);
-    ctx.fillStyle = pal.armor.lo;
+    ctx.fillStyle = helmRamp.lo;
     ctx.fill();
     ctx.lineWidth = 1.15;
     ctx.strokeStyle = INK;
@@ -954,14 +1183,14 @@ export function drawArticulatedHero(ctx: CanvasRenderingContext2D, st: HeroRende
     ctx.quadraticCurveTo(-2.5, -20.5, -6.2, -23.4);
     ctx.quadraticCurveTo(1.2, -21.2, 4.2, -15.4);
     ctx.closePath();
-    ctx.fillStyle = pal.armor.mid;
+    ctx.fillStyle = helmRamp.mid;
     ctx.fill();
     ctx.strokeStyle = INK;
     ctx.lineWidth = 1.15;
     ctx.stroke();
 
     // Crown highlight
-    ctx.fillStyle = pal.armor.hi;
+    ctx.fillStyle = helmRamp.hi;
     ctx.beginPath();
     ctx.moveTo(-2.8, -16.0);
     ctx.quadraticCurveTo(-2.2, -19.8, -4.6, -22.2);
@@ -970,7 +1199,7 @@ export function drawArticulatedHero(ctx: CanvasRenderingContext2D, st: HeroRende
     ctx.fill();
 
     // Gilded hat band + starlight clasp
-    ctx.strokeStyle = pal.armor.trim;
+    ctx.strokeStyle = helmRamp.trim;
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.moveTo(-4.2, -15.5);
@@ -987,14 +1216,14 @@ export function drawArticulatedHero(ctx: CanvasRenderingContext2D, st: HeroRende
     ctx.lineTo(1.4, -14.4);
     ctx.quadraticCurveTo(-2.4, -14.4, -3.2, -12.2);
     ctx.closePath();
-    ctx.fillStyle = pal.armor.lo;
+    ctx.fillStyle = helmRamp.lo;
     ctx.fill();
     ctx.lineWidth = 1.15;
     ctx.strokeStyle = INK;
     ctx.stroke();
 
     // Hood peak & specular fold
-    ctx.fillStyle = pal.armor.hi;
+    ctx.fillStyle = helmRamp.hi;
     ctx.beginPath();
     ctx.ellipse(-1.4, -16.9, 2.3, 1.1, -0.35, 0, Math.PI * 2);
     ctx.fill();
@@ -1016,15 +1245,19 @@ export function drawArticulatedHero(ctx: CanvasRenderingContext2D, st: HeroRende
     ctx.fillRect(-3.1, -11.5, 5.5, 0.7);
   }
 
-  // 6) Front Weapon Arm + Ornate Equipped Weapon!
+  // 6) Front Weapon Arm + Ornate Equipped Weapon (or Clenched Bare Fist!)
   ctx.save();
-  ctx.translate(4.5, -6.8);
+  ctx.translate(4.5 + punchReach, -6.8);
   ctx.rotate(swingAngle);
-  drawCapsule(ctx, -1.6, -1.2, 3.2, 5.6, 1.35, pal.armor.mid, INK, 1.05);
-  ctx.fillStyle = pal.armor.hi;
+  drawCapsule(ctx, -1.6, -1.2, 3.2, 5.6, 1.35, hasArmor ? pal.armor.mid : skinMid, INK, 1.05);
+  ctx.fillStyle = hasArmor ? pal.armor.hi : skinHi;
   ctx.fillRect(-1.0, -0.5, 0.9, 4.0);
-  // Gauntlet / hand + gleaming ring
-  drawCapsule(ctx, -1.5, 3.4, 3.0, 2.6, 1.1, skinMid, INK, 0.95);
+  // Gauntlet / clenched fist + gleaming ring
+  drawCapsule(ctx, -1.5, 3.4, unarmed ? 3.5 : 3.0, unarmed ? 3.1 : 2.6, 1.1, skinMid, INK, 0.95);
+  if (unarmed) {
+    ctx.fillStyle = skinHi;
+    ctx.fillRect(-0.8, 4.0, 2.0, 0.9);
+  }
   if (st.equipped.ring) {
     ctx.fillStyle = RARITY_META[st.equipped.ring.rarity].color;
     ctx.beginPath();
@@ -1032,7 +1265,7 @@ export function drawArticulatedHero(ctx: CanvasRenderingContext2D, st: HeroRende
     ctx.fill();
   }
   ctx.translate(0.4, 4.5);
-  ctx.rotate(st.classId === 'rogue' ? 0.35 : -0.14);
+  ctx.rotate(st.equipped.weapon?.weaponType === 'dagger' ? 0.35 : -0.14);
   drawWeapon(ctx, st.equipped.weapon, st.classId, element, st.worldTime);
   ctx.restore();
 

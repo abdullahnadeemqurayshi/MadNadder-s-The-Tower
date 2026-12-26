@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Minus, Plus, RotateCcw, Search, Sparkles, Target, X } from 'lucide-react';
-import { CLASSES, POE_TREE_META } from '../game/constants';
+import {
+  ALL_WEAPON_TREE_IDS,
+  STAT_ALLOC_KEYS,
+  STAT_ALLOC_META,
+  WEAPON_TREES,
+  getAbilityDef,
+  weaponMasteryXpToNext,
+} from '../game/constants';
 import { subscribeGamepad } from '../game/gamepad';
 import {
   canRefundSkillNode,
@@ -8,19 +15,22 @@ import {
   isSkillNodeAdjacentAllocated,
   isSkillNodeAllocated,
 } from '../game/poeTrees';
-import type { AbilityDef, HudSnapshot, SkillNode } from '../game/types';
+import type { AbilityDef, HudSnapshot, SkillNode, StatAllocKey, WeaponTreeId } from '../game/types';
 import { PixelSprite } from './PixelSprite';
 import { AbilityTooltipContent, SkillTooltipContent, TooltipShell, useHoverTooltip } from './Tooltip';
 
 interface SkillTreeModalProps {
   snap: HudSnapshot;
+  initialTab?: 'web' | 'stats';
   onClose: () => void;
-  onAllocate: (nodeId: string) => void;
-  onAllocatePath: (nodeIds: string[]) => void;
-  onRefund: (nodeId: string) => void;
-  onRespec: () => void;
-  onEquipAbility: (abilityId: string, slotIndex: number) => void;
-  onSwapSlots: (fromSlot: number, toSlot: number) => void;
+  onAllocate: (nodeId: string, treeId: WeaponTreeId) => void;
+  onAllocatePath: (nodeIds: string[], treeId: WeaponTreeId) => void;
+  onRefund: (nodeId: string, treeId: WeaponTreeId) => void;
+  onRespec: (treeId: WeaponTreeId) => void;
+  onEquipAbility: (abilityId: string, slotIndex: number, treeId: WeaponTreeId) => void;
+  onSwapSlots: (fromSlot: number, toSlot: number, treeId: WeaponTreeId) => void;
+  onAllocateStat: (key: StatAllocKey) => void;
+  onRespecStats: () => void;
 }
 
 const CANVAS_HALF_W = 860;
@@ -45,6 +55,7 @@ const STARS = Array.from({ length: 110 }, (_, i) => {
 
 export function SkillTreeModal({
   snap,
+  initialTab = 'web',
   onClose,
   onAllocate,
   onAllocatePath,
@@ -52,10 +63,28 @@ export function SkillTreeModal({
   onRespec,
   onEquipAbility,
   onSwapSlots,
+  onAllocateStat,
+  onRespecStats,
 }: SkillTreeModalProps) {
-  const tree = POE_TREE_META[snap.classId];
+  const [selectedTreeId, setSelectedTreeId] = useState<WeaponTreeId>(snap.activeWeaponTreeId);
+  const [tab, setTab] = useState<'web' | 'stats'>(initialTab);
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
+
+  const wtDef = WEAPON_TREES[selectedTreeId];
+  const mastery = snap.weaponMastery[selectedTreeId];
+  const tree = wtDef.tree;
   const nodes = tree.nodes;
-  const cls = CLASSES[snap.classId];
+  const treeRanks = mastery.ranks;
+  const treePoints = mastery.points;
+  const treeUnlocked = mastery.unlockedAbilities;
+  const treeEquipped = mastery.equippedAbilities;
+  const treeXpNext = weaponMasteryXpToNext(mastery.level);
+  const treeXpPct = Math.max(0, Math.min(100, (mastery.xp / Math.max(1, treeXpNext)) * 100));
+  const isEquippedTree = selectedTreeId === snap.activeWeaponTreeId;
+
   const nodeTip = useHoverTooltip<{
     node: SkillNode;
     rank: number;
@@ -70,7 +99,18 @@ export function SkillTreeModal({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef<{ mx: number; my: number; px: number; py: number } | null>(null);
-  const movedRef = useRef(false);
+  const initialToastIdRef = useRef<number | null>(snap.toast?.id ?? null);
+  const [modalToast, setModalToast] = useState<HudSnapshot['toast']>(null);
+
+  useEffect(() => {
+    if (!snap.toast || snap.toast.id === initialToastIdRef.current) return;
+    setModalToast(snap.toast);
+    const id = snap.toast.id;
+    const t = window.setTimeout(() => {
+      setModalToast((cur) => (cur?.id === id ? null : cur));
+    }, 2800);
+    return () => window.clearTimeout(t);
+  }, [snap.toast]);
 
   const [search, setSearch] = useState('');
   const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
@@ -93,12 +133,12 @@ export function SkillTreeModal({
     return m;
   }, [nodes]);
 
-  const anySpent = Object.values(snap.skillRanks).some((r) => r > 0);
-  const totalPointsSpent = Object.values(snap.skillRanks).reduce((a, b) => a + b, 0);
+  const anySpent = Object.values(treeRanks).some((r) => r > 0);
+  const totalPointsSpent = Object.values(treeRanks).reduce((a, b) => a + b, 0);
   const totalPassives = nodes.filter((n) => n.kind !== 'origin').length;
+  const anyStatsSpent = STAT_ALLOC_KEYS.some((k) => (snap.allocatedStats[k] ?? 0) > 0);
 
-  const getAbById = (id: string | null) =>
-    id ? cls.abilities.find((a) => a.id === id) ?? null : null;
+  const getAbById = (id: string | null) => getAbilityDef(id) ?? null;
 
   const searchClean = search.trim().toLowerCase();
   const matchedIds = useMemo(() => {
@@ -122,9 +162,9 @@ export function SkillTreeModal({
     if (!hoveredNodeId) return [];
     const target = byId.get(hoveredNodeId);
     if (!target || target.kind === 'origin') return [];
-    if ((snap.skillRanks[target.id] ?? 0) > 0) return [];
-    return computeShortestSkillPath(nodes, snap.skillRanks, hoveredNodeId);
-  }, [hoveredNodeId, byId, nodes, snap.skillRanks]);
+    if ((treeRanks[target.id] ?? 0) > 0) return [];
+    return computeShortestSkillPath(nodes, treeRanks, hoveredNodeId);
+  }, [hoveredNodeId, byId, nodes, treeRanks]);
 
   const hoveredPathSet = useMemo(() => new Set(hoveredPath), [hoveredPath]);
   const hoveredPathEdges = useMemo(() => {
@@ -137,7 +177,7 @@ export function SkillTreeModal({
     if (first?.links) {
       const allocNb = first.links.find((lid) => {
         const nb = byId.get(lid);
-        return nb && isSkillNodeAllocated(nb, snap.skillRanks);
+        return nb && isSkillNodeAllocated(nb, treeRanks);
       });
       if (allocNb) addEdge(allocNb, first.id);
     }
@@ -145,15 +185,15 @@ export function SkillTreeModal({
       addEdge(hoveredPath[i], hoveredPath[i + 1]);
     }
     return s;
-  }, [hoveredPath, byId, snap.skillRanks]);
+  }, [hoveredPath, byId, treeRanks]);
 
-  const canAffordHoveredPath = hoveredPath.length > 0 && snap.skillPoints >= hoveredPath.length;
+  const canAffordHoveredPath = hoveredPath.length > 0 && treePoints >= hoveredPath.length;
 
   const quickSlotAbility = (abilityId: string) => {
-    const existing = snap.equippedAbilities.indexOf(abilityId);
+    const existing = treeEquipped.indexOf(abilityId);
     if (existing !== -1) return;
-    const empty = snap.equippedAbilities.indexOf(null);
-    onEquipAbility(abilityId, empty !== -1 ? empty : 3);
+    const empty = treeEquipped.indexOf(null);
+    onEquipAbility(abilityId, empty !== -1 ? empty : 3, selectedTreeId);
   };
 
   const handleDropOnSlot = (slotIdx: number, e: React.DragEvent) => {
@@ -163,13 +203,13 @@ export function SkillTreeModal({
     const abData = e.dataTransfer.getData('text/ability-id');
     if (slotData !== '') {
       const from = Number(slotData);
-      if (!Number.isNaN(from) && from !== slotIdx) onSwapSlots(from, slotIdx);
+      if (!Number.isNaN(from) && from !== slotIdx) onSwapSlots(from, slotIdx, selectedTreeId);
     } else if (abData) {
-      onEquipAbility(abData, slotIdx);
+      onEquipAbility(abData, slotIdx, selectedTreeId);
     } else if (draggingSlot !== null && draggingSlot !== slotIdx) {
-      onSwapSlots(draggingSlot, slotIdx);
+      onSwapSlots(draggingSlot, slotIdx, selectedTreeId);
     } else if (draggingAb) {
-      onEquipAbility(draggingAb, slotIdx);
+      onEquipAbility(draggingAb, slotIdx, selectedTreeId);
     }
     setDraggingAb(null);
     setDraggingSlot(null);
@@ -186,7 +226,6 @@ export function SkillTreeModal({
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('button[data-node="1"]')) return;
     setIsPanning(true);
-    movedRef.current = false;
     panStartRef.current = { mx: e.clientX, my: e.clientY, px: pan.x, py: pan.y };
   };
 
@@ -194,7 +233,6 @@ export function SkillTreeModal({
     if (!panStartRef.current) return;
     const dx = e.clientX - panStartRef.current.mx;
     const dy = e.clientY - panStartRef.current.my;
-    if (Math.hypot(dx, dy) > 4) movedRef.current = true;
     setPan({
       x: Math.max(-720, Math.min(720, panStartRef.current.px + dx)),
       y: Math.max(-680, Math.min(680, panStartRef.current.py + dy)),
@@ -205,6 +243,21 @@ export function SkillTreeModal({
     setIsPanning(false);
     panStartRef.current = null;
   };
+
+  useEffect(() => {
+    const endPan = () => {
+      setIsPanning(false);
+      panStartRef.current = null;
+    };
+    window.addEventListener('blur', endPan);
+    window.addEventListener('pointerup', endPan);
+    window.addEventListener('pointercancel', endPan);
+    return () => {
+      window.removeEventListener('blur', endPan);
+      window.removeEventListener('pointerup', endPan);
+      window.removeEventListener('pointercancel', endPan);
+    };
+  }, []);
 
   const resetView = () => {
     setPan({ x: 0, y: 0 });
@@ -238,50 +291,127 @@ export function SkillTreeModal({
         {/* Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-[#5e4d2d] bg-[#120f1e]/98 shrink-0">
           <div className="min-w-0">
-            <h2 className="font-display text-base sm:text-lg font-bold text-[#ffe29e] tracking-wide flex items-center gap-2">
-              {cls.name} Passive Constellation
-              <span className="text-[10px] font-mono-tab font-normal px-2 py-0.5 border border-[#5e4d2d] bg-[#1c172c] text-[#d9c18a]">
-                {totalPointsSpent}/{totalPassives}
-              </span>
+            <h2 className="font-display text-base sm:text-lg font-bold text-[#ffe29e] tracking-wide flex items-center gap-2 flex-wrap">
+              <PixelSprite spriteKey={wtDef.iconKey} size={22} alt={wtDef.shortName} />
+              <span>{tab === 'web' ? `${wtDef.name} Mastery` : `Level ${snap.level} Core Attributes`}</span>
+              {tab === 'web' && (
+                <>
+                  <span className="text-[10px] font-mono-tab font-normal px-2 py-0.5 border border-[#5e4d2d] bg-[#1c172c] text-[#d9c18a]">
+                    Lv {mastery.level} · {totalPointsSpent}/{totalPassives}
+                  </span>
+                  {isEquippedTree ? (
+                    <span className="text-[9px] font-mono-tab uppercase px-1.5 py-0.5 border border-[#4a8c5d] bg-[#13291b] text-[#79e398]">
+                      Equipped
+                    </span>
+                  ) : (
+                    <span className="text-[9px] font-mono-tab uppercase px-1.5 py-0.5 border border-[#594b3b] bg-[#1d1812] text-[#bfa782]">
+                      Preview
+                    </span>
+                  )}
+                </>
+              )}
             </h2>
-            <p className="text-[10px] text-[#aba4c2] font-mono-tab mt-0.5">
-              Unspent: <span className="text-[#ffd262] font-bold">{snap.skillPoints} SP</span> · Click node or distant target to path · Right-click passive to refund · Drag to pan · Scroll to zoom
-            </p>
+            {tab === 'web' ? (
+              <div className="flex items-center gap-3 mt-1 flex-wrap">
+                <p className="text-[10px] text-[#aba4c2] font-mono-tab">
+                  Mastery Points: <span className="text-[#ffd262] font-bold">{treePoints} MP</span> · Stat Points:{' '}
+                  <span className="text-[#72d4ff] font-bold">{snap.statPoints}</span>
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-28 h-1.5 bg-[#1c192b] border border-[#3a3352] overflow-hidden">
+                    <div className="h-full transition-all" style={{ width: `${treeXpPct}%`, backgroundColor: wtDef.color }} />
+                  </div>
+                  <span className="text-[9px] font-mono-tab text-[#9e95b5]">
+                    {mastery.xp}/{treeXpNext} XP
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[10px] text-[#aba4c2] font-mono-tab mt-0.5">
+                Unspent Level-Up Stat Points: <span className="text-[#72d4ff] font-bold">{snap.statPoints}</span> · Weapon Mastery Points are earned by fighting with each weapon.
+              </p>
+            )}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {/* PoE Search Filter */}
-            <div className="flex items-center gap-1.5 bg-[#090812] border border-[#4a3f63] focus-within:border-[#f2c15a] px-2.5 py-1">
-              <Search className="w-3.5 h-3.5 text-[#9c92b5]" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={(e) => e.stopPropagation()}
-                placeholder="Search (crit, armor, skill...)"
-                className="bg-transparent outline-none text-[11px] font-mono-tab text-[#f5f1e8] placeholder-[#6b6482] w-36 sm:w-44"
-              />
-              {search && (
-                <button
-                  onClick={() => setSearch('')}
-                  className="text-[#8e85a8] hover:text-white cursor-pointer"
-                  aria-label="Clear search"
-                >
-                  <X className="w-3 h-3" />
-                </button>
-              )}
-              {matchedIds && (
-                <span className="text-[10px] font-mono-tab text-[#63e6c8]">{matchedIds.size}</span>
-              )}
+            {/* Web / Attributes Mode Toggle */}
+            <div className="flex border border-[#4a3e28] bg-[#0c0a14]">
+              <button
+                type="button"
+                onClick={() => {
+                  nodeTip.clear();
+                  abTip.clear();
+                  setTab('web');
+                }}
+                className={`px-2.5 py-1 text-[11px] font-display uppercase tracking-wide cursor-pointer ${
+                  tab === 'web' ? 'bg-[#302412] text-[#ffe29e]' : 'text-[#9d95b0] hover:text-white'
+                }`}
+              >
+                Weapon Web
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  nodeTip.clear();
+                  abTip.clear();
+                  setTab('stats');
+                }}
+                className={`px-2.5 py-1 text-[11px] font-display uppercase tracking-wide cursor-pointer flex items-center gap-1.5 ${
+                  tab === 'stats' ? 'bg-[#13263d] text-[#8be0ff]' : 'text-[#9d95b0] hover:text-white'
+                }`}
+              >
+                Attributes
+                {snap.statPoints > 0 && (
+                  <span className="px-1 bg-[#2b6ea3] text-white font-mono-tab text-[9px] font-bold">
+                    +{snap.statPoints}
+                  </span>
+                )}
+              </button>
             </div>
 
-            {anySpent && (
+            {tab === 'web' && (
+              <>
+                <div className="flex items-center gap-1.5 bg-[#090812] border border-[#4a3f63] focus-within:border-[#f2c15a] px-2.5 py-1">
+                  <Search className="w-3.5 h-3.5 text-[#9c92b5]" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    placeholder="Search nodes..."
+                    className="bg-transparent outline-none text-[11px] font-mono-tab text-[#f5f1e8] placeholder-[#6b6482] w-28 sm:w-36"
+                  />
+                  {search && (
+                    <button
+                      onClick={() => setSearch('')}
+                      className="text-[#8e85a8] hover:text-white cursor-pointer"
+                      aria-label="Clear search"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  )}
+                  {matchedIds && (
+                    <span className="text-[10px] font-mono-tab text-[#63e6c8]">{matchedIds.size}</span>
+                  )}
+                </div>
+                {anySpent && (
+                  <button
+                    onClick={() => onRespec(selectedTreeId)}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] snes-btn-slate cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Reset Web
+                  </button>
+                )}
+              </>
+            )}
+            {tab === 'stats' && anyStatsSpent && (
               <button
-                onClick={onRespec}
+                onClick={onRespecStats}
                 className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] snes-btn-slate cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
-                Reset
+                Reset Stats
               </button>
             )}
             <button
@@ -295,7 +425,116 @@ export function SkillTreeModal({
           </div>
         </div>
 
+        {/* Weapon Family Selector Strip */}
+        {tab === 'web' && (
+          <div className="flex items-center gap-1.5 px-3 py-1.5 border-b border-[#2e2940] bg-[#0b0913] overflow-x-auto shrink-0">
+            {ALL_WEAPON_TREE_IDS.map((tid) => {
+              const w = WEAPON_TREES[tid];
+              const m = snap.weaponMastery[tid];
+              const isSel = tid === selectedTreeId;
+              const isEq = tid === snap.activeWeaponTreeId;
+              return (
+                <button
+                  key={tid}
+                  type="button"
+                  onClick={() => {
+                    nodeTip.clear();
+                    abTip.clear();
+                    setSelectedTreeId(tid);
+                    setHoveredNodeId(null);
+                    setSelectedAb(null);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                  className={`flex items-center gap-1.5 px-2 py-1 border text-[10px] font-mono-tab shrink-0 cursor-pointer transition-colors ${
+                    isSel
+                      ? 'bg-[#261d12] border-[#f2c15a] text-[#ffe29e]'
+                      : isEq
+                      ? 'bg-[#122119] border-[#427a55] text-[#bfe8cb] hover:border-[#f2c15a]'
+                      : 'bg-[#13111f] border-[#2e2a42] text-[#a69eb8] hover:border-[#6e638c]'
+                  }`}
+                >
+                  <PixelSprite spriteKey={w.iconKey} size={14} alt={w.shortName} />
+                  <span>{w.shortName}</span>
+                  <span className="text-[9px] text-[#8d85a0]">Lv{m.level}</span>
+                  {m.points > 0 && (
+                    <span className="px-1 bg-[#d99a3e] text-[#110d08] font-bold text-[8.5px]">
+                      +{m.points}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Attributes Tab Content (Spend Level-Up Stat Points) */}
+        {tab === 'stats' && (
+          <div className="flex-1 overflow-y-auto p-5 bg-[#090812]">
+            <div className="max-w-3xl mx-auto space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border border-[#3d4d6b] bg-[#101829] px-4 py-3">
+                <div>
+                  <div className="font-display text-sm font-bold text-[#a8e2ff]">
+                    Level {snap.level} Stat Allocation
+                  </div>
+                  <div className="text-[11px] text-[#9eb0cc]">
+                    Your class grants starting stats & gear. Every level up awards +3 Stat Points to build your hero your way.
+                  </div>
+                </div>
+                <div className="text-right font-mono-tab">
+                  <div className="text-2xl font-bold text-[#72d4ff]">{snap.statPoints}</div>
+                  <div className="text-[9px] uppercase text-[#88a8c9]">Available</div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {STAT_ALLOC_KEYS.map((k) => {
+                  const meta = STAT_ALLOC_META[k];
+                  const invested = snap.allocatedStats[k] ?? 0;
+                  const canAdd = snap.statPoints > 0;
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      disabled={!canAdd}
+                      onClick={() => onAllocateStat(k)}
+                      className={`w-full text-left flex items-center justify-between gap-3 p-3.5 border transition-colors ${
+                        canAdd
+                          ? 'border-[#4a7eb0] bg-[#131a2c] hover:bg-[#1a2742] hover:border-[#72d4ff] active:bg-[#22355a] cursor-pointer'
+                          : 'border-[#332e4a] bg-[#12101f] opacity-80 cursor-not-allowed'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-display text-sm font-bold" style={{ color: meta.color }}>
+                            {meta.label}
+                          </span>
+                          <span className="text-[10px] font-mono-tab px-1.5 py-0.5 border border-[#3c3654] bg-[#1a172b] text-[#e7e2f2]">
+                            +{invested}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#aba4c2] font-mono-tab mt-0.5">
+                          {meta.desc} per point
+                        </div>
+                      </div>
+                      <span
+                        className={`w-10 h-10 flex items-center justify-center border font-bold text-lg shrink-0 ${
+                          canAdd
+                            ? 'bg-[#1a2f4d] border-[#5ca8e6] text-white'
+                            : 'bg-[#151321] border-[#2c283d] text-[#5c5670]'
+                        }`}
+                      >
+                        <Plus className="w-4 h-4" />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Interactive Pan/Zoom Constellation Web Viewport */}
+        {tab === 'web' && (
         <div
           className={`relative flex-1 overflow-hidden select-none bg-[#07060c] ${
             isPanning ? 'cursor-grabbing' : 'cursor-grab'
@@ -304,6 +543,7 @@ export function SkillTreeModal({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           onPointerLeave={handlePointerUp}
         >
           {/* Subtle atmospheric vignette */}
@@ -489,8 +729,8 @@ export function SkillTreeModal({
                 const bx = nb.x ?? 0;
                 const by = nb.y ?? 0;
                 const edgeKey = a < b ? `${a}|${b}` : `${b}|${a}`;
-                const aLit = isSkillNodeAllocated(na, snap.skillRanks);
-                const bLit = isSkillNodeAllocated(nb, snap.skillRanks);
+                const aLit = isSkillNodeAllocated(na, treeRanks);
+                const bLit = isSkillNodeAllocated(nb, treeRanks);
                 const bothLit = aLit && bLit;
                 const oneLit = aLit || bLit;
                 const isPreview = hoveredPathEdges.has(edgeKey);
@@ -553,15 +793,15 @@ export function SkillTreeModal({
             {/* Interactive Skill Nodes */}
             {nodes.map((node) => {
               const kind = node.kind ?? 'small';
-              const rank = snap.skillRanks[node.id] ?? 0;
-              const allocated = isSkillNodeAllocated(node, snap.skillRanks);
+              const rank = treeRanks[node.id] ?? 0;
+              const allocated = isSkillNodeAllocated(node, treeRanks);
               const maxed = kind === 'origin' || rank >= node.maxRank;
-              const adjAllocated = isSkillNodeAdjacentAllocated(node, byId, snap.skillRanks);
-              const canAllocSingle = kind !== 'origin' && snap.skillPoints > 0 && adjAllocated && !maxed;
-              const isRefundable = kind !== 'origin' && rank > 0 && (rank > 1 || canRefundSkillNode(nodes, snap.skillRanks, node.id));
+              const adjAllocated = isSkillNodeAdjacentAllocated(node, byId, treeRanks);
+              const canAllocSingle = kind !== 'origin' && treePoints > 0 && adjAllocated && !maxed;
+              const isRefundable = kind !== 'origin' && rank > 0 && (rank > 1 || canRefundSkillNode(nodes, treeRanks, node.id));
               const ab = node.unlockAbilityId ? getAbById(node.unlockAbilityId) : null;
-              const abUnlocked = !!(ab && snap.unlockedAbilities.includes(ab.id));
-              const isSlotted = !!(ab && snap.equippedAbilities.includes(ab.id));
+              const abUnlocked = !!(ab && treeUnlocked.includes(ab.id));
+              const isSlotted = !!(ab && treeEquipped.includes(ab.id));
               const isSelectedAb = !!(ab && selectedAb === ab.id);
               const inPreviewPath = hoveredPathSet.has(node.id);
               const isSearchHit = matchedIds ? matchedIds.has(node.id) : false;
@@ -671,14 +911,14 @@ export function SkillTreeModal({
                       setHoveredNodeId(node.id);
                       const p =
                         !allocated && kind !== 'origin'
-                          ? computeShortestSkillPath(nodes, snap.skillRanks, node.id)
+                          ? computeShortestSkillPath(nodes, treeRanks, node.id)
                           : [];
                       nodeTip.handlers({
                         node,
                         rank,
                         locked: !adjAllocated,
                         pathLen: p.length,
-                        canAffordPath: p.length > 0 && snap.skillPoints >= p.length,
+                        canAffordPath: p.length > 0 && treePoints >= p.length,
                         canRefund: isRefundable,
                       }).onMouseEnter(e);
                     }}
@@ -689,7 +929,7 @@ export function SkillTreeModal({
                         rank,
                         locked: !adjAllocated,
                         pathLen: p.length,
-                        canAffordPath: p.length > 0 && snap.skillPoints >= p.length,
+                        canAffordPath: p.length > 0 && treePoints >= p.length,
                         canRefund: isRefundable,
                       }).onMouseMove(e);
                     }}
@@ -697,37 +937,39 @@ export function SkillTreeModal({
                       setHoveredNodeId((prev) => (prev === node.id ? null : prev));
                       nodeTip.clear();
                     }}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                    }}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (movedRef.current) return;
                       if (kind === 'origin') return;
                       if (ab && abUnlocked && maxed) {
                         setSelectedAb((prev) => (prev === ab.id ? null : ab.id));
                         return;
                       }
                       if (canAllocSingle) {
-                        onAllocate(node.id);
+                        onAllocate(node.id, selectedTreeId);
                         return;
                       }
                       if (!allocated) {
                         if (!adjAllocated) {
-                          const path = computeShortestSkillPath(nodes, snap.skillRanks, node.id);
-                          if (path.length > 0 && snap.skillPoints > 0) {
-                            onAllocatePath(path);
+                          const path = computeShortestSkillPath(nodes, treeRanks, node.id);
+                          if (path.length > 0 && treePoints > 0) {
+                            onAllocatePath(path, selectedTreeId);
                             return;
                           }
-                          if (snap.skillPoints <= 0) {
-                            onAllocate(node.id);
+                          if (treePoints <= 0) {
+                            onAllocate(node.id, selectedTreeId);
                             return;
                           }
-                          onAllocatePath(path.length > 0 ? path : [node.id]);
+                          onAllocatePath(path.length > 0 ? path : [node.id], selectedTreeId);
                           return;
                         }
-                        onAllocate(node.id);
+                        onAllocate(node.id, selectedTreeId);
                         return;
                       }
                       if (maxed) {
-                        onAllocate(node.id);
+                        onAllocate(node.id, selectedTreeId);
                       }
                     }}
                     onContextMenu={(e) => {
@@ -736,7 +978,7 @@ export function SkillTreeModal({
                       if (ab && abUnlocked) {
                         quickSlotAbility(ab.id);
                       } else if (kind !== 'origin' && rank > 0) {
-                        onRefund(node.id);
+                        onRefund(node.id, selectedTreeId);
                       }
                     }}
                     className="group relative w-full h-full flex items-center justify-center cursor-pointer select-none outline-none bg-transparent border-0 p-0"
@@ -807,14 +1049,16 @@ export function SkillTreeModal({
             })}
           </div>
         </div>
+        )}
 
         {/* Bottom Dock: Unlocked Active Skills + 4 Drag-and-Drop Energy Ability Slots */}
+        {tab === 'web' && (
         <div className="border-t-2 border-[#735c33] bg-[#100e1d] px-4 py-2.5 space-y-2 shrink-0">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[10px] font-display uppercase tracking-wider text-[#ffd262] mr-1">
-              Unlocked Skills:
+              {wtDef.shortName} Skills:
             </span>
-            {snap.unlockedAbilities.map((abId) => {
+            {treeUnlocked.map((abId) => {
               const ab = getAbById(abId);
               if (!ab) return null;
               const isSelected = selectedAb === ab.id;
@@ -861,7 +1105,7 @@ export function SkillTreeModal({
                 Active Slots:
               </span>
               {[0, 1, 2, 3].map((slotIdx) => {
-                const ab = getAbById(snap.equippedAbilities[slotIdx]);
+                const ab = getAbById(treeEquipped[slotIdx]);
                 const effCost = ab ? Math.max(4, Math.round(ab.manaCost * snap.weaponCostMult)) : 0;
                 const effCd = ab ? ab.cooldown * (1 - snap.stats.cdr) * snap.weaponCdMult : 0;
                 const isOver = overSlot === slotIdx;
@@ -886,7 +1130,7 @@ export function SkillTreeModal({
                     onDrop={(e) => handleDropOnSlot(slotIdx, e)}
                     onClick={() => {
                       if (selectedAb) {
-                        onEquipAbility(selectedAb, slotIdx);
+                        onEquipAbility(selectedAb, slotIdx, selectedTreeId);
                         setSelectedAb(null);
                       }
                     }}
@@ -930,6 +1174,7 @@ export function SkillTreeModal({
             </div>
           </div>
         </div>
+        )}
       </div>
 
       {nodeTip.tooltip && (
@@ -955,6 +1200,18 @@ export function SkillTreeModal({
             dmgMult={snap.weaponAbilityMult}
           />
         </TooltipShell>
+      )}
+      {modalToast && (
+        <div
+          key={modalToast.id}
+          className="fixed top-5 left-1/2 -translate-x-1/2 z-[110] pointer-events-none px-4 py-2 bg-[#120f1c]/96 border shadow-2xl text-xs font-medium font-mono-tab whitespace-nowrap"
+          style={{
+            borderColor: modalToast.kind === 'warn' ? '#e06575' : modalToast.color || '#d99a3e',
+            color: modalToast.color || '#f5e8c8',
+          }}
+        >
+          {modalToast.text}
+        </div>
       )}
     </div>
   );
