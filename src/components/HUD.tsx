@@ -516,6 +516,7 @@ export function HUD({
         <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 bg-[#110f17]/92 border border-[#312d3d] px-3 py-2">
           {/* 4 Customizable Energy Ability Slots */}
           {[0, 1, 2, 3].map((idx) => {
+            const hasZaori = snap.equipped.weapon?.transcendentId === 'zaori_demiurge_blade';
             const abId = snap.equippedAbilities[idx];
             const ab = getAbilityDef(abId) ?? null;
             if (!ab) {
@@ -545,7 +546,13 @@ export function HUD({
                 onClick={() => onCastAbility(idx)}
                 {...abTip.handlers({ ability: ab, keyLabel: keyLabels[idx], locked: false, cd: maxCd })}
                 className={`relative w-12 h-12 border flex items-center justify-center transition-colors cursor-pointer overflow-hidden ${
-                  cd > 0
+                  hasZaori
+                    ? cd > 0
+                      ? 'bg-[#09040f] border-[#6b21a8]'
+                      : noEnergy
+                      ? 'bg-[#09040f] border-[#4c1d95]'
+                      : 'bg-[#0b0514] border-[#c85cff] shadow-[0_0_8px_rgba(200,92,255,0.45)] hover:border-[#df94ff]'
+                    : cd > 0
                     ? 'bg-[#181521] border-[#38324a]'
                     : noEnergy
                     ? 'bg-[#171624] border-[#2e3a59]'
@@ -553,6 +560,9 @@ export function HUD({
                 }`}
               >
                 <PixelSprite spriteKey={ab.iconKey} size={26} alt={ab.name} />
+                {hasZaori && (
+                  <div className="pointer-events-none absolute inset-0 bg-[#12071d]/35 ring-1 ring-inset ring-[#c85cff]/45" />
+                )}
                 {cd > 0 && (
                   <>
                     <div
@@ -564,10 +574,10 @@ export function HUD({
                     </span>
                   </>
                 )}
-                <span className="absolute top-0.5 left-1 font-mono-tab text-[9px] text-[#d99a3e] uppercase">
+                <span className={`absolute top-0.5 left-1 font-mono-tab text-[9px] uppercase ${hasZaori ? 'text-[#df94ff]' : 'text-[#d99a3e]'}`}>
                   {keyLabels[idx]}
                 </span>
-                <span className={`absolute bottom-0.5 right-1 font-mono-tab text-[8px] font-bold ${noEnergy ? 'text-[#e05a5a]' : 'text-[#72d4ff]'}`}>
+                <span className={`absolute bottom-0.5 right-1 font-mono-tab text-[8px] font-bold ${noEnergy ? 'text-[#e05a5a]' : hasZaori ? 'text-[#c85cff]' : 'text-[#72d4ff]'}`}>
                   {effCost}
                 </span>
               </button>

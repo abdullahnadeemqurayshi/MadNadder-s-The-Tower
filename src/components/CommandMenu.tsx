@@ -78,9 +78,7 @@ export function CommandMenu({
   const applyValue = (next: string) => {
     setInput(next);
     setErrorMsg(null);
-    if (next.trim().toLowerCase() === 'dev:nads') {
-      setUnlocked(true);
-    }
+    setUnlocked(next.toLowerCase() === 'dev:nads');
   };
 
   const checkCommand = (val: string) => {
@@ -90,16 +88,7 @@ export function CommandMenu({
       setErrorMsg(null);
       return true;
     }
-    if (
-      clean === 'encyclopedia' ||
-      clean === 'items' ||
-      clean === 'weapons' ||
-      clean === 'codex'
-    ) {
-      setErrorMsg(null);
-      onOpenEncyclopedia();
-      return true;
-    }
+    setUnlocked(false);
     setErrorMsg('Unknown command.');
     return false;
   };
@@ -251,27 +240,26 @@ export function CommandMenu({
             )}
           </form>
 
-          <button
-            type="button"
-            data-cmd-action="1"
-            onClick={onOpenEncyclopedia}
-            className="w-full flex items-center justify-between px-3.5 py-2.5 bg-[#1b122b] border border-[#7f46b8] hover:border-[#d89bff] text-left cursor-pointer transition-colors"
-          >
-            <span className="flex items-center gap-2.5 text-xs font-semibold text-[#f3e4ff]">
-              <BookOpen className="w-4 h-4 text-[#d89bff]" />
-              Item Encyclopedia
-            </span>
-            <span className="font-mono-tab text-[10px] text-[#c7a1e8]">
-              Browse &amp; add all weapons
-            </span>
-          </button>
-
           {unlocked && (
             <div className="space-y-2 pt-2 border-t border-[#2c2642]">
               <div className="font-mono-tab text-[10px] text-[#5ec97e] uppercase tracking-wider">
                 dev:nads active
               </div>
               <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  data-cmd-action="1"
+                  onClick={onOpenEncyclopedia}
+                  className="flex items-center justify-between px-3.5 py-2.5 bg-[#1b122b] border border-[#7f46b8] hover:border-[#d89bff] text-left cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2.5 text-xs font-semibold text-[#f3e4ff]">
+                    <BookOpen className="w-4 h-4 text-[#d89bff]" />
+                    Item Encyclopedia
+                  </span>
+                  <span className="font-mono-tab text-[10px] text-[#c7a1e8]">
+                    Browse &amp; add all weapons
+                  </span>
+                </button>
                 <button
                   type="button"
                   data-cmd-action="1"

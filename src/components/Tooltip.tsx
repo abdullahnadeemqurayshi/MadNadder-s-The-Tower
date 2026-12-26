@@ -102,22 +102,37 @@ export function ItemTooltipContent({
   const compStats: StatBlock = compareWith?.stats ?? {};
   const affinity = classId && item.slot === 'weapon' ? getWeaponAffinity(classId, item) : null;
 
+  const isTrans = item.rarity === 'transcendent';
+
   return (
     <div className="space-y-1.5 text-[11px]">
       <div className="flex items-start gap-2">
         <div
-          className="w-10 h-10 flex items-center justify-center border shrink-0"
-          style={{ borderColor: meta.border, backgroundColor: meta.bg }}
+          className={`w-10 h-10 flex items-center justify-center border shrink-0 ${
+            isTrans ? 'rarity-rainbow-bg rarity-rainbow-border' : ''
+          }`}
+          style={isTrans ? undefined : { borderColor: meta.border, backgroundColor: meta.bg }}
         >
           <PixelSprite spriteKey={item.spriteKey} size={28} alt={item.name} />
         </div>
         <div className="min-w-0">
-          <div className="font-display font-semibold text-sm leading-tight truncate" style={{ color: meta.color }}>
+          <div
+            className={`font-display font-semibold text-sm leading-tight truncate ${
+              isTrans ? 'rarity-rainbow-text' : ''
+            }`}
+            style={isTrans ? undefined : { color: meta.color }}
+          >
             {item.name}
             {item.upgradeLevel > 0 ? ` +${item.upgradeLevel}` : ''}
           </div>
           <div className="text-[11px] text-[#9b95aa] mt-0.5 capitalize">
-            <span style={{ color: meta.color }}>{meta.symbol}</span> {meta.label} · {item.slot} · Floor {item.level}
+            <span
+              className={isTrans ? 'rarity-rainbow-text font-semibold' : ''}
+              style={isTrans ? undefined : { color: meta.color }}
+            >
+              {meta.symbol} {meta.label}
+            </span>{' '}
+            · {item.slot} · Floor {item.level}
           </div>
           {(item.gearClass || item.condition || item.weaponType || item.armorType) && (
             <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[9px] font-mono-tab uppercase">

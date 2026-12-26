@@ -202,12 +202,39 @@ export const RARITY_META: Record<
   transcendent: {
     label: 'Transcendent',
     symbol: '✧',
-    color: '#d89bff',
-    bg: 'rgba(168,76,255,0.2)',
-    border: '#b44cff',
+    color: '#ff80ec',
+    bg: 'rgba(180,90,255,0.2)',
+    border: '#ff80ec',
     mult: 5.2,
   },
 };
+
+export function getRainbowColor(timeSec: number, offset = 0): string {
+  const hue = (((timeSec * 140 + offset * 60) % 360) + 360) % 360;
+  const s = 0.92;
+  const l = 0.66;
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  if (hue < 60) {
+    r = c; g = x; b = 0;
+  } else if (hue < 120) {
+    r = x; g = c; b = 0;
+  } else if (hue < 180) {
+    r = 0; g = c; b = x;
+  } else if (hue < 240) {
+    r = 0; g = x; b = c;
+  } else if (hue < 300) {
+    r = x; g = 0; b = c;
+  } else {
+    r = c; g = 0; b = x;
+  }
+  const toHex = (v: number) => Math.round((v + m) * 255).toString(16).padStart(2, '0');
+  return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+}
 
 export const ELEMENT_META: Record<ElementType, { label: string; color: string; bladeTint: string; proc: string }> = {
   fire: { label: 'Flame', color: '#ff7e3a', bladeTint: '#ff964f', proc: 'Burns foes over time' },

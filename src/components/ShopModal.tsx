@@ -159,28 +159,42 @@ export function ShopModal({ snap, onClose, onBuy, onSell, onReroll }: ShopModalP
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {snap.inventory.map((item) => {
                   const meta = RARITY_META[item.rarity];
+                  const isTrans = item.rarity === 'transcendent';
                   const sellPrice = Math.max(5, Math.round(item.value * 0.65));
                   return (
                     <div
                       key={item.id}
                       {...tip.handlers({ item, compare: snap.equipped[item.slot] })}
-                      className="p-4 border bg-[#181520] flex items-center justify-between gap-3"
-                      style={{ borderColor: meta.border }}
+                      className={`p-4 border bg-[#181520] flex items-center justify-between gap-3 ${
+                        isTrans ? 'rarity-rainbow-bg rarity-rainbow-border' : ''
+                      }`}
+                      style={isTrans ? undefined : { borderColor: meta.border }}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div
-                          className="w-11 h-11 border flex items-center justify-center shrink-0"
-                          style={{ borderColor: meta.border, backgroundColor: meta.bg }}
+                          className={`w-11 h-11 border flex items-center justify-center shrink-0 ${
+                            isTrans ? 'rarity-rainbow-bg rarity-rainbow-border' : ''
+                          }`}
+                          style={isTrans ? undefined : { borderColor: meta.border, backgroundColor: meta.bg }}
                         >
                           <PixelSprite spriteKey={item.spriteKey} size={28} alt={item.name} />
                         </div>
                         <div className="min-w-0">
-                          <div className="text-xs font-semibold truncate" style={{ color: meta.color }}>
+                          <div
+                            className={`text-xs font-semibold truncate ${isTrans ? 'rarity-rainbow-text font-bold' : ''}`}
+                            style={isTrans ? undefined : { color: meta.color }}
+                          >
                             {item.name}
                             {item.upgradeLevel > 0 ? ` +${item.upgradeLevel}` : ''}
                           </div>
                           <div className="text-[11px] text-[#9b95aa] mt-0.5 capitalize">
-                            <span style={{ color: meta.color }}>{meta.symbol}</span> {meta.label} · {item.slot} · Floor {item.level}
+                            <span
+                              className={isTrans ? 'rarity-rainbow-text font-semibold' : ''}
+                              style={isTrans ? undefined : { color: meta.color }}
+                            >
+                              {meta.symbol} {meta.label}
+                            </span>{' '}
+                            · {item.slot} · Floor {item.level}
                           </div>
                         </div>
                       </div>

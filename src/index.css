@@ -186,6 +186,79 @@
   animation: snes-ember-rise linear infinite;
 }
 
+@keyframes rainbow-text-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+@keyframes rainbow-border-cycle {
+  0% {
+    border-color: #ff5c7a;
+    box-shadow: 0 0 12px rgba(255, 92, 122, 0.35), inset 0 0 8px rgba(255, 92, 122, 0.12);
+  }
+  17% {
+    border-color: #ffae42;
+    box-shadow: 0 0 12px rgba(255, 174, 66, 0.35), inset 0 0 8px rgba(255, 174, 66, 0.12);
+  }
+  33% {
+    border-color: #f4ea56;
+    box-shadow: 0 0 12px rgba(244, 234, 86, 0.35), inset 0 0 8px rgba(244, 234, 86, 0.12);
+  }
+  50% {
+    border-color: #5ee89b;
+    box-shadow: 0 0 12px rgba(94, 232, 155, 0.35), inset 0 0 8px rgba(94, 232, 155, 0.12);
+  }
+  67% {
+    border-color: #59d6ff;
+    box-shadow: 0 0 12px rgba(89, 214, 255, 0.35), inset 0 0 8px rgba(89, 214, 255, 0.12);
+  }
+  83% {
+    border-color: #a978ff;
+    box-shadow: 0 0 12px rgba(169, 120, 255, 0.38), inset 0 0 8px rgba(169, 120, 255, 0.14);
+  }
+  100% {
+    border-color: #ff5c7a;
+    box-shadow: 0 0 12px rgba(255, 92, 122, 0.35), inset 0 0 8px rgba(255, 92, 122, 0.12);
+  }
+}
+
+.rarity-rainbow-text {
+  background-image: linear-gradient(
+    90deg,
+    #ff6b8b 0%,
+    #ffb85c 18%,
+    #fff176 34%,
+    #6df2a2 52%,
+    #5cd6ff 68%,
+    #b582ff 84%,
+    #ff6b8b 100%
+  );
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: rainbow-text-flow 3.2s linear infinite;
+}
+
+.rarity-rainbow-border {
+  animation: rainbow-border-cycle 4s linear infinite;
+}
+
+.rarity-rainbow-bg {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 92, 122, 0.14) 0%,
+    rgba(255, 200, 87, 0.12) 25%,
+    rgba(94, 232, 155, 0.12) 50%,
+    rgba(89, 214, 255, 0.14) 75%,
+    rgba(179, 117, 255, 0.16) 100%
+  );
+}
+
 .pixelated {
   image-rendering: -moz-crisp-edges;
   image-rendering: -webkit-crisp-edges;

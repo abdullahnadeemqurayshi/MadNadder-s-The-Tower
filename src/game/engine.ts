@@ -13,6 +13,7 @@ import {
   ENEMY_TEMPLATES,
   FLOOR_THEMES,
   getAbilityDef,
+  getRainbowColor,
   getWeaponTreeId,
   GRID_H,
   GRID_W,
@@ -2630,11 +2631,18 @@ export class TowerEngine {
       const dist = Math.min(195, Math.hypot(aimX - this.pl.x, aimY - this.pl.y));
       const tx = clamp(this.pl.x + Math.cos(ang) * dist, 16, WORLD_W - 16);
       const ty = clamp(this.pl.y + Math.sin(ang) * dist, 16, WORLD_H - 16);
+      const isZaoriCast = trId === 'zaori_demiurge_blade';
       this.spawnVfx({ kind: 'meteor_drop', x: tx, y: ty, angle: 0, radius: 74, color: '#ff9b52', life: 0.72, maxLife: 0.72 });
       window.setTimeout(() => {
         if (this.mode !== 'play') return;
-        this.spawnDecal({ kind: 'scorch', x: tx, y: ty, radius: 52, angle: Math.random() * 6, color: '#ff6a26', life: 14, maxLife: 14 });
-        this.spawnBurst(tx, ty, '#ff8833', 26);
+        this.spawnDecal({ kind: 'scorch', x: tx, y: ty, radius: 52, angle: Math.random() * 6, color: isZaoriCast ? '#c85cff' : '#ff6a26', life: 14, maxLife: 14 });
+        if (isZaoriCast) {
+          this.spawnVfx({ kind: 'demiurge_aura', x: tx, y: ty, angle: 0, radius: 74, color: '#12071d', secondary: '#c85cff', life: 0.45, maxLife: 0.45, style: 'demiurge' });
+          this.spawnBurst(tx, ty, '#12071d', 14);
+          this.spawnBurst(tx, ty, '#c85cff', 14);
+        } else {
+          this.spawnBurst(tx, ty, '#ff8833', 26);
+        }
         this.audio.sfxExplosion(tx - this.pl.x, dist);
         this.shake(0.32, 5.2);
         for (const en of [...this.enemies]) {
@@ -2998,11 +3006,18 @@ export class TowerEngine {
       const dist = Math.min(185, Math.hypot(aimX - this.pl.x, aimY - this.pl.y));
       const tx = clamp(this.pl.x + Math.cos(ang) * dist, 16, WORLD_W - 16);
       const ty = clamp(this.pl.y + Math.sin(ang) * dist, 16, WORLD_H - 16);
+      const isZaoriCast = trId === 'zaori_demiurge_blade';
       this.spawnRing(tx, ty, 72, '#ffd978', 0.65);
       this.audio.sfxBowShot();
       window.setTimeout(() => {
         if (this.mode !== 'play') return;
-        this.spawnBurst(tx, ty, '#ffd978', 22);
+        if (isZaoriCast) {
+          this.spawnVfx({ kind: 'demiurge_aura', x: tx, y: ty, angle: 0, radius: 72, color: '#12071d', secondary: '#c85cff', life: 0.42, maxLife: 0.42, style: 'demiurge' });
+          this.spawnBurst(tx, ty, '#12071d', 12);
+          this.spawnBurst(tx, ty, '#c85cff', 12);
+        } else {
+          this.spawnBurst(tx, ty, '#ffd978', 22);
+        }
         this.shake(0.22, 3.6);
         for (const en of [...this.enemies]) {
           if (Math.hypot(en.x - tx, en.y - ty) <= 76 + en.size * 0.5) {
@@ -3156,12 +3171,12 @@ export class TowerEngine {
       return { range: base + bonus, isRanged: true };
     }
     if (mode === 'unarmed') {
-      return { range: 26, isRanged: false };
+      return { range: 22, isRanged: false };
     }
     if (mode === 'shield_bash') {
-      return { range: 34 + bonus, isRanged: false };
+      return { range: 28 + bonus, isRanged: false };
     }
-    return { range: 34 + bonus, isRanged: false };
+    return { range: 28 + bonus, isRanged: false };
   }
 
   private performBasicAttack(en: Enemy): void {
@@ -3334,7 +3349,7 @@ export class TowerEngine {
     } else if (weapon?.weaponType === 'spear' || weapon?.weaponType === 'halberd') {
       this.audio.sfxAttack(0, 0, 'sword');
       const isKhan = weapon.transcendentId === 'khan_warhammer';
-      const reachRadius = 36 + (weapon?.attackRangeBonus ?? 0) * 0.85;
+      const reachRadius = 28 + (weapon?.attackRangeBonus ?? 0) * 0.75;
       this.spawnVfx({
         kind: 'spear_thrust',
         x: this.pl.x,
@@ -3432,7 +3447,7 @@ export class TowerEngine {
       const isZwei = weapon?.weaponType === 'zweihander';
       const isZaori = weapon?.transcendentId === 'zaori_demiurge_blade';
       const isWash = weapon?.transcendentId === 'washing_pole';
-      const reachRadius = (isWash ? 46 : isZwei ? 38 : 30) + (weapon?.attackRangeBonus ?? 0) * 0.7;
+      const reachRadius = (isWash ? 34 : isZwei ? 31 : 26) + (weapon?.attackRangeBonus ?? 0) * 0.6;
       if (isWash) {
         this.spawnVfx({
           kind: 'water_wave',
@@ -4066,6 +4081,44 @@ export class TowerEngine {
     this.emit();
   }
 
+  public dropItem(itemId: string): void {
+    const idx = this.inventory.findIndex((i) => i.id === itemId);
+    if (idx === -1) return;
+    const item = this.inventory[idx];
+    this.inventory.splice(idx, 1);
+
+    let dropX = this.pl.x;
+    let dropY = this.pl.y;
+    if (this.dungeon) {
+      const baseAng = Math.random() * Math.PI * 2;
+      let placed = false;
+      for (let i = 0; i < 8 && !placed; i++) {
+        const a = baseAng + (i * Math.PI) / 4;
+        const cx = this.pl.x + Math.cos(a) * 18;
+        const cy = this.pl.y + Math.sin(a) * 18;
+        if (isWorldWalkable(this.dungeon, cx, cy)) {
+          dropX = cx;
+          dropY = cy;
+          placed = true;
+        }
+      }
+    }
+
+    this.loot.push({
+      id: eid('lt'),
+      x: dropX,
+      y: dropY,
+      kind: 'item',
+      item,
+      bobPhase: Math.random() * Math.PI * 2,
+      droppedByPlayer: true,
+    });
+    this.audio.sfxClick();
+    this.showToast(`Dropped ${item.name}`, RARITY_META[item.rarity].color);
+    this.saveRun();
+    this.emit();
+  }
+
   public allocateStat(key: StatAllocKey): void {
     if (this.statPoints <= 0) {
       this.warnAction('No Stat Points left! Level up to earn more.');
@@ -4557,16 +4610,18 @@ export class TowerEngine {
   // --- EFFECTS ---
   private spawnBurst(x: number, y: number, color: string, count: number): void {
     const n = Math.max(1, Math.round(count * this.qualityParticleMult()));
+    const isZaoriCast = this.castingSkillVfx && this.equipped.weapon?.transcendentId === 'zaori_demiurge_blade';
     for (let i = 0; i < n; i++) {
       const a = Math.random() * Math.PI * 2;
       const spd = 25 + Math.random() * 88;
+      const pCol = isZaoriCast ? (i % 3 === 0 ? '#12071d' : i % 2 === 0 ? '#c85cff' : '#df94ff') : color;
       this.particles.push({
         x,
         y,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd,
         size: Math.random() < 0.6 ? 2 : 3,
-        color,
+        color: pCol,
         life: 0.25 + Math.random() * 0.28,
         maxLife: 0.5,
       });
@@ -4611,7 +4666,11 @@ export class TowerEngine {
 
   private spawnDecal(d: GroundDecal): void {
     if (this.settings.quality === 'potato') return;
-    this.decals.push(d);
+    if (this.castingSkillVfx && this.equipped.weapon?.transcendentId === 'zaori_demiurge_blade') {
+      this.decals.push({ ...d, color: '#c85cff' });
+    } else {
+      this.decals.push(d);
+    }
     const cap = this.settings.quality === 'ultra' ? 76 : this.settings.quality === 'high' ? 52 : 28;
     if (this.decals.length > cap) this.decals.shift();
   }
@@ -4955,7 +5014,7 @@ export class TowerEngine {
     // RT (Right Trigger) -> Attack
     if (gp.attackHeld && this.pl.attackTimer <= 0) {
       const eff = this.getEffectiveAttackRange();
-      const target = this.findBestControllerTarget(eff.isRanged ? eff.range + 60 : eff.range + 14);
+      const target = this.findBestControllerTarget(eff.isRanged ? eff.range + 60 : eff.range + 6);
       if (target) {
         this.pl.targetEnemyId = target.id;
         this.gpAimX = target.x;
@@ -5034,8 +5093,9 @@ export class TowerEngine {
       this.abilityCooldowns[i] = Math.max(0, this.abilityCooldowns[i] - dt);
     }
 
-    // Rogue Shadowstep dash with translucent afterimages!
+    // Rogue Shadowstep / Monk Chi Dash with translucent afterimages!
     if (this.pl.dashTimer > 0) {
+      const isZaoriDash = this.equipped.weapon?.transcendentId === 'zaori_demiurge_blade';
       this.pl.dashTimer -= dt;
       this.pl.afterimageTimer -= dt;
       if (this.pl.afterimageTimer <= 0) {
@@ -5046,11 +5106,13 @@ export class TowerEngine {
           y: this.pl.y,
           angle: 0,
           radius: 10,
-          color: '#8f72e0',
+          color: isZaoriDash ? '#12071d' : '#8f72e0',
+          secondary: isZaoriDash ? '#c85cff' : undefined,
           life: 0.24,
           maxLife: 0.24,
           spriteKey: 'hero_rogue_0',
           facing: this.pl.facing,
+          style: isZaoriDash ? 'demiurge' : undefined,
         });
       }
       const nx = this.pl.x + this.pl.dashVx * dt;
@@ -5064,7 +5126,18 @@ export class TowerEngine {
       for (const en of [...this.enemies]) {
         if (!this.pl.dashHitIds.has(en.id) && Math.hypot(en.x - this.pl.x, en.y - this.pl.y) <= en.size + 12) {
           this.pl.dashHitIds.add(en.id);
-          this.spawnVfx({ kind: 'dagger_cross', x: en.x, y: en.y, angle: 0.4, radius: 14, color: '#b194ff', life: 0.2, maxLife: 0.2 });
+          this.spawnVfx({
+            kind: 'dagger_cross',
+            x: en.x,
+            y: en.y,
+            angle: 0.4,
+            radius: 14,
+            color: isZaoriDash ? '#12071d' : '#b194ff',
+            secondary: isZaoriDash ? '#c85cff' : undefined,
+            life: 0.2,
+            maxLife: 0.2,
+            style: isZaoriDash ? 'demiurge' : undefined,
+          });
           this.damageEnemy(en, this.pl.dashDmg);
         }
       }
@@ -5079,7 +5152,7 @@ export class TowerEngine {
       } else {
         const d = Math.hypot(target.x - this.pl.x, target.y - this.pl.y);
         const eff = this.getEffectiveAttackRange();
-        const canSee = !eff.isRanged || hasLineOfSight(this.dungeon, this.pl.x, this.pl.y, target.x, target.y);
+        const canSee = hasLineOfSight(this.dungeon, this.pl.x, this.pl.y, target.x, target.y);
         if (d <= eff.range + target.size * 0.5 && canSee) {
           this.pl.path = [];
           this.pathRepathTimer = 0;
@@ -5702,6 +5775,7 @@ export class TowerEngine {
       let bestDist = this.companionMode === 'fetch' ? 165 : 120;
       for (let i = 0; i < this.loot.length; i++) {
         const l = this.loot[i];
+        if (l.droppedByPlayer) continue;
         if (l.kind === 'item' && this.inventory.length >= INV_MAX) continue;
         if (!this.isTileExplored(l.x, l.y)) continue;
         const d = Math.hypot(l.x - this.pl.x, l.y - this.pl.y);
@@ -6775,10 +6849,22 @@ export class TowerEngine {
       if (p.kind === 'dagger' && Math.random() < 0.45) {
         this.particles.push({ x: p.x, y: p.y, vx: 0, vy: 8, size: 1.5, color: '#5ec97e', life: 0.2, maxLife: 0.2 });
       }
+      if (p.fromPlayer && p.kind === 'void' && Math.random() < 0.7) {
+        this.particles.push({
+          x: p.x,
+          y: p.y,
+          vx: (Math.random() - 0.5) * 16,
+          vy: (Math.random() - 0.5) * 16,
+          size: Math.random() < 0.5 ? 2 : 1.5,
+          color: Math.random() < 0.4 ? '#12071d' : '#c85cff',
+          life: 0.22,
+          maxLife: 0.22,
+        });
+      }
 
       if (p.life <= 0 || !isWorldWalkable(this.dungeon, p.x, p.y)) {
         if (p.aoe) this.triggerProjectileAoe(p);
-        this.spawnBurst(p.x, p.y, p.color, 4);
+        this.spawnBurst(p.x, p.y, p.fromPlayer && p.kind === 'void' ? '#c85cff' : p.color, 4);
         this.projectiles.splice(i, 1);
         continue;
       }
@@ -6812,9 +6898,26 @@ export class TowerEngine {
 
   private triggerProjectileAoe(p: Projectile): void {
     const r = p.aoe ?? 40;
-    this.spawnVfx({ kind: 'fire_blast', x: p.x, y: p.y, angle: 0, radius: r, color: p.color, life: 0.42, maxLife: 0.42 });
-    this.spawnDecal({ kind: 'scorch', x: p.x, y: p.y, radius: r * 0.72, angle: Math.random() * 6, color: '#ff6a26', life: 10, maxLife: 10 });
-    this.spawnBurst(p.x, p.y, p.color, 14);
+    const isVoidAoe = p.fromPlayer && p.kind === 'void';
+    this.spawnVfx({
+      kind: 'fire_blast',
+      x: p.x,
+      y: p.y,
+      angle: 0,
+      radius: r,
+      color: isVoidAoe ? '#12071d' : p.color,
+      secondary: isVoidAoe ? '#c85cff' : undefined,
+      life: 0.42,
+      maxLife: 0.42,
+      style: isVoidAoe ? 'demiurge' : undefined,
+    });
+    this.spawnDecal({ kind: 'scorch', x: p.x, y: p.y, radius: r * 0.72, angle: Math.random() * 6, color: isVoidAoe ? '#c85cff' : '#ff6a26', life: 10, maxLife: 10 });
+    if (isVoidAoe) {
+      this.spawnBurst(p.x, p.y, '#12071d', 7);
+      this.spawnBurst(p.x, p.y, '#c85cff', 8);
+    } else {
+      this.spawnBurst(p.x, p.y, p.color, 14);
+    }
     this.audio.sfxExplosion(p.x - this.pl.x, Math.hypot(p.x - this.pl.x, p.y - this.pl.y));
     this.shake(0.15, 2.8);
     for (const en of [...this.enemies]) {
@@ -7292,9 +7395,17 @@ export class TowerEngine {
         fn: () => {
           const bob = Math.sin(l.bobPhase) * 1.5;
           if (l.kind === 'item' && l.item) {
-            const col = RARITY_META[l.item.rarity].color;
-            x.fillStyle = `${col}38`;
-            x.fillRect(l.x - 2, l.y - 24, 4, 24);
+            const isTrans = l.item.rarity === 'transcendent';
+            const col = isTrans ? getRainbowColor(this.worldTime, l.bobPhase) : RARITY_META[l.item.rarity].color;
+            x.fillStyle = `${col}${isTrans ? '55' : '38'}`;
+            x.fillRect(l.x - (isTrans ? 3 : 2), l.y - (isTrans ? 30 : 24), isTrans ? 6 : 4, isTrans ? 30 : 24);
+            if (isTrans) {
+              x.strokeStyle = col;
+              x.lineWidth = 1;
+              x.beginPath();
+              x.arc(l.x, l.y + 1, 8 + Math.sin(this.worldTime * 4) * 1.2, 0, Math.PI * 2);
+              x.stroke();
+            }
             const sp = getSprite(l.item.spriteKey);
             if (sp) x.drawImage(sp, Math.round(l.x - 6), Math.round(l.y - 8 + bob), sp.width / SPRITE_HD_SCALE, sp.height / SPRITE_HD_SCALE);
           } else {

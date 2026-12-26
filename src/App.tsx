@@ -762,6 +762,7 @@ export default function App() {
           onUnequip={(slot) => engineRef.current?.unequipSlot(slot)}
           onUpgrade={(id, eq) => engineRef.current?.upgradeItem(id, eq)}
           onSalvage={(id) => engineRef.current?.salvageItem(id)}
+          onDrop={(id) => engineRef.current?.dropItem(id)}
           onMoveItem={(from, to) => engineRef.current?.moveInventoryItem(from, to)}
           onImbueSocket={(itemId, eq, slotIdx, el) =>
             engineRef.current?.imbueWeaponSocket(itemId, eq, slotIdx, el)

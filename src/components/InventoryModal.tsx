@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ArrowUp, Sparkles, Trash2, X } from 'lucide-react';
+import { ArrowDownToLine, ArrowUp, Sparkles, Trash2, X } from 'lucide-react';
 import { ELEMENT_META, INV_MAX, RARITY_META, STAT_ALLOC_KEYS, STAT_ALLOC_META } from '../game/constants';
 import {
   CONDITION_META,
@@ -36,6 +36,7 @@ interface InventoryModalProps {
   onUnequip: (slot: EquipSlot) => void;
   onUpgrade: (id: string, isEquipped: boolean) => void;
   onSalvage: (id: string) => void;
+  onDrop: (id: string) => void;
   onMoveItem: (fromIdx: number, toIdx: number) => void;
   onImbueSocket: (itemId: string, isEquipped: boolean, slotIndex: number, element?: ElementType) => void;
   onAllocateStat?: (key: StatAllocKey) => void;
@@ -48,6 +49,7 @@ export function InventoryModal({
   onUnequip,
   onUpgrade,
   onSalvage,
+  onDrop,
   onMoveItem,
   onImbueSocket,
   onAllocateStat,
@@ -268,9 +270,20 @@ export function InventoryModal({
                           ? 'bg-[#1d1c38] border-[#6bb3ff]'
                           : isLockedOffhand
                           ? 'bg-[#151018] border-[#5a3038] opacity-65'
+                          : item?.rarity === 'transcendent'
+                          ? 'rarity-rainbow-bg rarity-rainbow-border'
                           : 'bg-[#141326] border-[#332f52] hover:border-[#5b558a]'
-                      }`}
-                      style={item && !isSel && !isDropOver && !canAccept && meta ? { borderColor: meta.border } : undefined}
+                      } ${item?.rarity === 'transcendent' && !isSel && !isDropOver && !canAccept ? 'rarity-rainbow-border' : ''}`}
+                      style={
+                        item &&
+                        item.rarity !== 'transcendent' &&
+                        !isSel &&
+                        !isDropOver &&
+                        !canAccept &&
+                        meta
+                          ? { borderColor: meta.border }
+                          : undefined
+                      }
                     >
                       <div className="w-8 h-8 bg-[#0c0b17] border border-[#2c2847] flex items-center justify-center shrink-0">
                         {item ? (
@@ -282,15 +295,20 @@ export function InventoryModal({
                       <div className="min-w-0 flex-1">
                         <div className="text-[9px] text-[#8d87ab]">{label}</div>
                         <div
-                          className="text-[11px] font-medium truncate"
+                          className={`text-[11px] font-medium truncate ${
+                            item?.rarity === 'transcendent' ? 'rarity-rainbow-text font-bold' : ''
+                          }`}
                           style={{
-                            color: meta
-                              ? meta.color
-                              : slot === 'weapon'
-                              ? '#f2c86b'
-                              : isLockedOffhand
-                              ? '#e07a7a'
-                              : '#5b556b',
+                            color:
+                              item?.rarity === 'transcendent'
+                                ? undefined
+                                : meta
+                                ? meta.color
+                                : slot === 'weapon'
+                                ? '#f2c86b'
+                                : isLockedOffhand
+                                ? '#e07a7a'
+                                : '#5b556b',
                           }}
                         >
                           {item
@@ -448,12 +466,25 @@ export function InventoryModal({
                       }}
                       {...tip.handlers({ item, compare: snap.equipped[item.slot] })}
                       className={`h-16 p-1.5 border flex flex-col items-center justify-center relative transition-colors cursor-grab active:cursor-grabbing ${
-                        isOver || isSel ? 'bg-[#2a2346]' : 'bg-[#141326] hover:bg-[#1e1c38]'
-                      }`}
-                      style={{ borderColor: isOver || isSel ? '#ffd262' : meta.border }}
+                        isOver || isSel
+                          ? 'bg-[#2a2346]'
+                          : item.rarity === 'transcendent'
+                          ? 'rarity-rainbow-bg hover:brightness-110'
+                          : 'bg-[#141326] hover:bg-[#1e1c38]'
+                      } ${item.rarity === 'transcendent' && !isOver && !isSel ? 'rarity-rainbow-border' : ''}`}
+                      style={
+                        item.rarity === 'transcendent' && !isOver && !isSel
+                          ? undefined
+                          : { borderColor: isOver || isSel ? '#ffd262' : meta.border }
+                      }
                     >
                       <PixelSprite spriteKey={item.spriteKey} size={26} alt={item.name} />
-                      <span className="text-[9px] truncate w-full text-center mt-0.5" style={{ color: meta.color }}>
+                      <span
+                        className={`text-[9px] truncate w-full text-center mt-0.5 ${
+                          item.rarity === 'transcendent' ? 'rarity-rainbow-text font-bold' : ''
+                        }`}
+                        style={item.rarity === 'transcendent' ? undefined : { color: meta.color }}
+                      >
                         {item.name}
                       </span>
                       {item.upgradeLevel > 0 && (
@@ -493,14 +524,25 @@ export function InventoryModal({
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-start gap-3 min-w-0">
                           <div
-                            className="w-11 h-11 flex items-center justify-center border shrink-0"
-                            style={{ borderColor: selMeta.border, backgroundColor: selMeta.bg }}
+                            className={`w-11 h-11 flex items-center justify-center border shrink-0 ${
+                              freshSelected.rarity === 'transcendent' ? 'rarity-rainbow-bg rarity-rainbow-border' : ''
+                            }`}
+                            style={
+                              freshSelected.rarity === 'transcendent'
+                                ? undefined
+                                : { borderColor: selMeta.border, backgroundColor: selMeta.bg }
+                            }
                           >
                             <PixelSprite spriteKey={freshSelected.spriteKey} size={32} alt={freshSelected.name} />
                           </div>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-display text-sm font-bold" style={{ color: selMeta.color }}>
+                              <span
+                                className={`font-display text-sm font-bold ${
+                                  freshSelected.rarity === 'transcendent' ? 'rarity-rainbow-text' : ''
+                                }`}
+                                style={freshSelected.rarity === 'transcendent' ? undefined : { color: selMeta.color }}
+                              >
                                 {freshSelected.name}
                                 {freshSelected.upgradeLevel > 0 ? ` +${freshSelected.upgradeLevel}` : ''}
                               </span>
@@ -511,8 +553,13 @@ export function InventoryModal({
                               )}
                             </div>
                             <div className="text-[11px] text-[#a7a0c2] capitalize mt-0.5">
-                              <span style={{ color: selMeta.color }}>{selMeta.symbol}</span> {selMeta.label} ·{' '}
-                              {freshSelected.slot} · Floor {freshSelected.level}
+                              <span
+                                className={freshSelected.rarity === 'transcendent' ? 'rarity-rainbow-text font-semibold' : ''}
+                                style={freshSelected.rarity === 'transcendent' ? undefined : { color: selMeta.color }}
+                              >
+                                {selMeta.symbol} {selMeta.label}
+                              </span>{' '}
+                              · {freshSelected.slot} · Floor {freshSelected.level}
                             </div>
                             {(freshSelected.gearClass ||
                               freshSelected.condition ||
@@ -777,16 +824,29 @@ export function InventoryModal({
                         </button>
 
                         {!isFreshEquipped && (
-                          <button
-                            onClick={() => {
-                              onSalvage(freshSelected.id);
-                              setSelected(null);
-                            }}
-                            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#2a171e] hover:bg-[#3a1f29] border border-[#6e3848] text-[#f2a0ab] text-xs font-medium cursor-pointer ml-auto"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            Sell (+{Math.max(5, Math.round(freshSelected.value * 0.65))}g)
-                          </button>
+                          <div className="flex items-center gap-2 ml-auto">
+                            <button
+                              onClick={() => {
+                                onDrop(freshSelected.id);
+                                setSelected(null);
+                              }}
+                              className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a1829] hover:bg-[#27233b] border border-[#4d4670] text-[#d4cde6] text-xs font-medium cursor-pointer"
+                              title="Drop item on the ground"
+                            >
+                              <ArrowDownToLine className="w-3.5 h-3.5" />
+                              Drop
+                            </button>
+                            <button
+                              onClick={() => {
+                                onSalvage(freshSelected.id);
+                                setSelected(null);
+                              }}
+                              className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#2a171e] hover:bg-[#3a1f29] border border-[#6e3848] text-[#f2a0ab] text-xs font-medium cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Sell (+{Math.max(5, Math.round(freshSelected.value * 0.65))}g)
+                            </button>
+                          </div>
                         )}
                       </div>
                     </>

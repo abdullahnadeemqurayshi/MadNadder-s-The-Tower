@@ -492,6 +492,7 @@ export interface WorldLoot {
   amount?: number;
   item?: Item;
   bobPhase: number;
+  droppedByPlayer?: boolean;
 }
 
 export interface Chest {

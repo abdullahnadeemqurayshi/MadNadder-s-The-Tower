@@ -247,14 +247,16 @@ export function ItemEncyclopediaModal({
             <button
               type="button"
               onClick={() => setCategoryFilter('transcendent')}
-              className={`px-2.5 py-1 text-[10px] font-mono-tab border flex items-center gap-1 cursor-pointer transition-colors ${
+              className={`px-2.5 py-1 text-[10px] font-mono-tab border flex items-center gap-1 cursor-pointer transition-colors rarity-rainbow-border ${
                 categoryFilter === 'transcendent'
-                  ? 'bg-[#2c1545] border-[#d89bff] text-[#f0d6ff] font-bold'
-                  : 'bg-[#190f26] border-[#6b349e] text-[#d89bff] hover:border-[#d89bff]'
+                  ? 'rarity-rainbow-bg font-bold'
+                  : 'bg-[#120e1c] hover:brightness-110'
               }`}
             >
-              <Sparkles className="w-3 h-3" />
-              Transcendent ({transcendentCount})
+              <Sparkles className="w-3 h-3 text-[#ffe08a]" />
+              <span className="rarity-rainbow-text font-bold">
+                Transcendent ({transcendentCount})
+              </span>
             </button>
             {classFilters.map(([treeId, label]) => (
               <button
@@ -296,37 +298,49 @@ export function ItemEncyclopediaModal({
                     key={entry.id}
                     className={`flex flex-col justify-between p-3 border transition-colors ${
                       entry.isTranscendent
-                        ? 'bg-gradient-to-b from-[#1a1029] to-[#0f0b18]'
+                        ? 'rarity-rainbow-bg rarity-rainbow-border'
                         : 'bg-[#131020]'
                     }`}
-                    style={{
-                      borderColor: entry.isTranscendent ? '#b44cff' : '#352f52',
-                      boxShadow: entry.isTranscendent ? '0 0 18px rgba(180, 76, 255, 0.14)' : undefined,
-                    }}
+                    style={
+                      entry.isTranscendent
+                        ? undefined
+                        : { borderColor: '#352f52' }
+                    }
                   >
                     <div className="space-y-2.5">
                       {/* Top row: icon + title */}
                       <div className="flex items-start gap-3">
                         <div
-                          className="w-12 h-12 shrink-0 flex items-center justify-center border"
-                          style={{
-                            backgroundColor: rMeta.bg,
-                            borderColor: rMeta.border,
-                          }}
+                          className={`w-12 h-12 shrink-0 flex items-center justify-center border ${
+                            entry.isTranscendent ? 'rarity-rainbow-bg rarity-rainbow-border' : ''
+                          }`}
+                          style={
+                            entry.isTranscendent
+                              ? undefined
+                              : {
+                                  backgroundColor: rMeta.bg,
+                                  borderColor: rMeta.border,
+                                }
+                          }
                         >
                           <PixelSprite spriteKey={entry.spriteKey} size={36} alt={entry.name} />
                         </div>
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className="font-display text-xs font-bold leading-tight truncate"
-                              style={{ color: rMeta.color }}
+                              className={`font-display text-xs font-bold leading-tight truncate ${
+                                entry.isTranscendent ? 'rarity-rainbow-text' : ''
+                              }`}
+                              style={entry.isTranscendent ? undefined : { color: rMeta.color }}
                             >
                               {entry.name}
                             </span>
                           </div>
                           <div className="flex items-center gap-1.5 mt-1 flex-wrap font-mono-tab text-[10px]">
-                            <span style={{ color: rMeta.color }}>
+                            <span
+                              className={entry.isTranscendent ? 'rarity-rainbow-text font-bold' : ''}
+                              style={entry.isTranscendent ? undefined : { color: rMeta.color }}
+                            >
                               {rMeta.symbol} {rMeta.label}
                             </span>
                             <span className="text-[#5e567a]">·</span>
@@ -394,7 +408,7 @@ export function ItemEncyclopediaModal({
                           : added
                           ? 'bg-[#1a3a27] border-[#5ec97e] text-[#a7f3c0] cursor-pointer'
                           : entry.isTranscendent
-                          ? 'bg-[#31174f] hover:bg-[#462170] border-[#b44cff] hover:border-[#e3b5ff] text-[#f3dcff] cursor-pointer'
+                          ? 'rarity-rainbow-bg rarity-rainbow-border hover:brightness-115 text-white cursor-pointer'
                           : 'bg-[#1d1833] hover:bg-[#2c254d] border-[#50467a] hover:border-[#f2be59] text-[#f5f1e8] cursor-pointer'
                       }`}
                     >
